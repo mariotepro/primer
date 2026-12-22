@@ -1,0 +1,103 @@
+"""Minimal AimHarder client: sign in, read the schedule, book and cancel."""
+
+import logging
+import secrets
+from datetime import date, datetime
+
+import requests
+
+LOGIN_URL = "https://aimharder.com"
+BOX_URL = "https://themonkeybox.aimharder.com"
+BOX_ID = 9824
+TIMEOUT = 15
+DAY_FORMAT = "%Y%m%d"
+POST = "POST"
+
+# bookState values, as handled by the AimHarder website itself.
+BOOKED = 1
+WAITLISTED = 0
+FULL = -1
+TOO_EARLY = -4
+
+LOGGER = logging.getLogger(__name__)
+
+
+class LoginError(Exception):
+    """AimHarder rejected the username or the password."""
+
+
+class SessionExpired(Exception):
+    """The session, which lasts about 30 minutes, is over and a new sign-in is needed."""
+
+
+def start_time(item: dict, day: date) -> datetime:
+    """Return when a class starts. Its timeid is the start time and the length in minutes, like 0730_60."""
+    return datetime.strptime(f"{day} {item['timeid'][:4]}", "%Y-%m-%d %H%M")
+
+
+class AimHarder:
+    """Signed-in session of one user."""
+
+    def __init__(self, username: str, password: str):
+        """Sign in, raising LoginError if the credentials are wrong."""
+        self.http = requests.Session()
+        self.http.headers["X-Requested-With"] = "XMLHttpRequest"
+        fingerprint = secrets.token_hex(25)
+        token = self._request_token(username, password, fingerprint)
+        self._open_session(token, fingerprint)
+
+    def _request_token(self, username: str, password: str, fingerprint: str) -> str:
+        """Exchange the credentials for the token that opens the session."""
+        response = self.http.post(
+            f"{LOGIN_URL}/api/login",
+            json={"username": username, "password": password, "fingerprint": fingerprint, "iniframe": 0},
+            timeout=TIMEOUT,
+        )
+        if response.status_code == requests.codes.unauthorized:
+            raise LoginError("Usuario o contraseña incorrectos")
+        response.raise_for_status()
+        try:
+            return response.json()["data"]["auth"]["refreshToken"]
+        except (KeyError, TypeError, ValueError):
+            raise ConnectionError("AimHarder ha cambiado la respuesta del acceso") from None
+
+    def _open_session(self, token: str, fingerprint: str) -> None:
+        """Store the session in the cookies. Errors never show the URL, because it carries the token."""
+        try:
+            response = self.http.get(
+                f"{LOGIN_URL}/setrefresh",
+                params={"redirect": f"{BOX_URL}/schedule", "token": token, "fingerprint": fingerprint},
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException:
+            raise ConnectionError("AimHarder no responde al abrir la sesión") from None
+        if not response.ok:
+            raise ConnectionError(f"AimHarder no ha abierto la sesión ({response.status_code})")
+        LOGGER.debug("Session opened")
+
+    def classes(self, day: date) -> list[dict]:
+        """Return the classes of a day. A class id is a weekly slot, so it only identifies a class with its day."""
+        params = {"day": day.strftime(DAY_FORMAT), "box": BOX_ID}
+        return self._request("GET", "bookings", params=params)["bookings"]
+
+    def book(self, class_id: int, day: date) -> dict:
+        """Ask for a place and return the answer, whose bookState tells the result."""
+        # insist=0: when the plan is used up, AimHarder warns instead of charging the class separately.
+        data = {"id": class_id, "day": day.strftime(DAY_FORMAT), "insist": 0, "familyId": ""}
+        return self._request(POST, "book", data=data)
+
+    def cancel(self, booking_id: int) -> dict:
+        """Cancel a booking and return the answer, whose cancelState tells the result."""
+        # late=0: when it is too late to cancel for free, AimHarder warns instead of taking the credit.
+        data = {"id": booking_id, "late": 0, "familyId": ""}
+        return self._request(POST, "cancelBook", data=data)
+
+    def _request(self, method: str, action: str, **kwargs) -> dict:
+        """Call the box API, raising SessionExpired when AimHarder reports it inside a 200 answer."""
+        response = self.http.request(method, f"{BOX_URL}/api/{action}", timeout=TIMEOUT, **kwargs)
+        response.raise_for_status()
+        result = response.json()
+        if result.get("sessionLost") == 1 or "logout" in result:
+            LOGGER.debug("Session expired on %s", action)
+            raise SessionExpired
+        return result

@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% set labels = {"pending": "Pendiente", "booked": "Reservada", "waitlisted": "En lista de espera", "failed": "No reservada"} %}
+
+{% macro remove(item) %}
+<form method="post" action="{{ url_for('site.remove_request', request_id=item.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="day" value="{{ day }}">
+  <button class="secondary" aria-label="Quitar {{ item.class_name }} del {{ item.starts_at.strftime('%d/%m a las %H:%M') }}">Quitar</button>
+</form>
+{% endmacro %}
+
+{% block content %}
+<header>
+  <h1>Primer</h1>
+  <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Salir</button></form>
+</header>
+
+{% if asked %}
+<h2>Mis clases</h2>
+<ul class="list">
+  {% for item in asked %}
+  <li>
+    <div>
+      <strong>{{ item.starts_at | weekday }} {{ item.starts_at.strftime("%d/%m · %H:%M") }} · {{ item.class_name }}</strong>
+      <span class="status {{ item.status }}">{{ labels[item.status] }}</span>
+      {% if item.status == "pending" and item.starts_at - opens_before > now %}
+      <small>Se reserva el {{ (item.starts_at - opens_before) | weekday }} {{ (item.starts_at - opens_before).strftime("%d/%m a las %H:%M") }}</small>
+      {% elif item.detail %}<small>{{ item.detail }}</small>{% endif %}
+    </div>
+    {% if item.status == "pending" %}{{ remove(item) }}{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+
+<h2>Horario</h2>
+<nav class="days" aria-label="Días">
+  {% for option in days %}
+  <a href="{{ url_for('site.schedule', dia=option) }}" {% if option == day %}aria-current="date"{% endif %}>
+    <span>{{ (option | weekday)[:3] }}</span>{{ option.day }}
+  </a>
+  {% endfor %}
+</nav>
+{% if updated_at %}<p class="muted">Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
+
+<ul class="list">
+  {% for item in classes %}
+  {% set mine = asked_by_class.get((item.id, item.starts_at)) %}
+  <li>
+    <div>
+      <strong>{{ item.time }} · {{ item.className }}</strong>
+      <small>{{ item.boxName.split(" / ")[-1] }} · {{ item.ocupation }}/{{ item.limit }} plazas</small>
+    </div>
+    {% if mine and mine.status == "booked" %}<span class="status booked">Reservada</span>
+    {% elif mine and mine.status == "waitlisted" %}<span class="status waitlisted">En lista de espera</span>
+    {% elif mine and mine.status == "pending" %}{{ remove(mine) }}
+    {% else %}
+    <form method="post" action="{{ url_for('site.add_request') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="day" value="{{ day }}">
+      <button name="class_id" value="{{ item.id }}" aria-label="Reservar {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">Reservar</button>
+    </form>
+    {% endif %}
+  </li>
+  {% else %}
+  <li>{% if updated_at %}No quedan clases este día.{% else %}El horario tarda unos segundos en cargarse. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a mirar</a>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endblock %}

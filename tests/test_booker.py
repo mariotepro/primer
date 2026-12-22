@@ -1,0 +1,340 @@
+"""Tests of the booker against a simulated AimHarder whose clock only moves when waiting."""
+
+import sqlite3
+from concurrent.futures import Future
+from datetime import datetime, timedelta
+from threading import Event
+from unittest.mock import Mock, patch
+
+import pytest
+import requests
+
+import booker
+from aimharder import BOOKED, FULL, TOO_EARLY, WAITLISTED, LoginError, SessionExpired
+from booker import Booker
+from conftest import ADMIN
+
+STARTS = datetime(2027, 1, 7, 7, 30)
+OPENS = datetime(2027, 1, 4, 7, 30)
+CLASS_ID = 10
+PASSWORD = "buena"
+WRONG_PASSWORD = "mala"
+
+
+class FakeBox:
+    """Simulated box. Each failure is an error and whether the booking was made before it."""
+
+    def __init__(self):
+        """Start half a minute before the opening time."""
+        self.time, self.opens, self.places = OPENS - timedelta(seconds=30), OPENS, 10
+        self.booked, self.calls, self.failures, self.sign_in_errors = {}, [], [], []
+
+    def sleep(self, seconds):
+        """Move the clock forward."""
+        self.time += timedelta(seconds=seconds)
+
+    def sign_in(self, username, password):
+        """Return a mocked client of this box."""
+        if self.sign_in_errors:
+            raise self.sign_in_errors.pop(0)
+        if password == WRONG_PASSWORD:
+            raise LoginError("Usuario o contraseña incorrectos")
+        client = Mock()
+        client.book.side_effect = lambda *_: self.book(username)
+        client.classes.side_effect = lambda _: [{"id": CLASS_ID, "bookState": self.booked.get(username)}]
+        return client
+
+    def book(self, username):
+        """Answer like AimHarder does."""
+        self.calls.append((username, self.time))
+        error, booked_before = self.failures.pop(0) if self.failures else (None, True)
+        if booked_before and self.time >= self.opens:
+            self.booked[username] = BOOKED if len(self.booked) < self.places else WAITLISTED
+        if error:
+            raise error
+        return {"bookState": self.booked.get(username, TOO_EARLY)}
+
+
+@pytest.fixture
+def box():
+    """Simulated box that replaces the network and the clock."""
+    fake = FakeBox()
+    with (
+        patch("booker.AimHarder", side_effect=fake.sign_in),
+        patch("booker.box_now", side_effect=lambda: fake.time),
+        patch("booker.time.sleep", side_effect=fake.sleep),
+    ):
+        yield fake
+
+
+def ask(store, *usernames, password=PASSWORD):
+    """Create the users and their request for the class."""
+    for username in usernames:
+        store.add_request(store.save_user(username, password), CLASS_ID, "WOD", STARTS)
+
+
+def results(store):
+    """Return the status and detail of each user's request."""
+    with store._transaction() as db:
+        rows = db.execute("SELECT username, status, detail FROM requests JOIN users ON users.id = user_id").fetchall()
+    return {username: (status, detail) for username, status, detail in rows}
+
+
+def test_books_at_opening_time(store, box):
+    # Data
+    ask(store, "ana")
+    round_over = Event()
+
+    # Invoke method
+    Booker(store, round_over).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert round_over.is_set()
+    assert box.calls == [("ana", OPENS)]
+    assert results(store) == {"ana": ("booked", "")}
+
+
+def test_retries_every_two_seconds_until_it_opens(store, box):
+    # Data
+    ask(store, "ana")
+    box.opens = OPENS + timedelta(seconds=5)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    waits = [(moment - OPENS).total_seconds() for _, moment in box.calls]
+    assert waits == [0, 2, 4, 6]
+    assert results(store) == {"ana": ("booked", "")}
+
+
+def test_admin_goes_first_even_if_asked_last(store, box):
+    # Data
+    ask(store, "ana", "luis", ADMIN)
+    box.opens, box.places = OPENS + timedelta(seconds=1), 1
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    order = [username for username, _ in box.calls]
+    assert order == [ADMIN, ADMIN, "ana", "luis"]
+    assert results(store) == {ADMIN: ("booked", ""), "ana": ("waitlisted", ""), "luis": ("waitlisted", "")}
+
+
+def test_after_five_errors_the_admin_lets_the_others_go_ahead(store, box):
+    # Data
+    ask(store, ADMIN, "ana")
+    box.failures = [(requests.ConnectionError(), False)] * 5 + [(None, True), (requests.ConnectionError(), False)]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    order = [username for username, _ in box.calls]
+    slow_wait = box.calls[-1][1] - box.calls[-2][1]
+    assert order == [ADMIN] * 5 + ["ana", ADMIN, ADMIN]
+    assert slow_wait == timedelta(seconds=booker.SLOW_RETRY_SECONDS)
+    assert results(store) == {ADMIN: ("booked", ""), "ana": ("booked", "")}
+
+
+def test_only_errors_in_a_row_make_the_admin_yield(store, box):
+    # Data
+    ask(store, ADMIN, "ana")
+    box.opens = OPENS + timedelta(seconds=9)
+    error = (requests.ConnectionError(), False)
+    box.failures = [error] * 4 + [(None, True)] + [error] * 4
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    order = [username for username, _ in box.calls]
+    assert order == [ADMIN] * 10 + ["ana"]
+
+
+def test_unknown_state_after_an_error_does_not_replace_the_booking(store, box):
+    # Data
+    ask(store, "ana")
+    box.booked["ana"] = -99
+    box.failures = [(requests.ConnectionError(), False)]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("booked", "")}
+
+
+def test_stuck_requests_take_turns(store, box):
+    # Data
+    ask(store, "ana", "luis")
+    box.failures = [(requests.ConnectionError(), False)] * 12
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    order = [username for username, _ in box.calls]
+    assert order[10:] == ["ana", "luis", "ana", "luis"]
+    assert results(store) == {"ana": ("booked", ""), "luis": ("booked", "")}
+
+
+def test_lost_answer_is_not_booked_twice(store, box):
+    # Data
+    ask(store, "ana")
+    box.failures = [(requests.Timeout(), True)]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert len(box.calls) == 1
+    assert results(store) == {"ana": ("booked", "")}
+
+
+def test_expired_session_signs_in_again(store, box):
+    # Data
+    ask(store, "ana")
+    box.failures = [(SessionExpired(), False)]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert booker.AimHarder.call_count == 2
+    assert results(store) == {"ana": ("booked", "")}
+
+
+def test_sign_in_is_repeated_if_it_could_not_be_prepared(store, box):
+    # Data
+    ask(store, "ana")
+    box.sign_in_errors = [ConnectionError()]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert box.calls == [("ana", OPENS)]
+
+
+@pytest.mark.parametrize("seconds_to_open", [30, 0])
+def test_wrong_password_fails_before_and_after_opening(store, box, seconds_to_open):
+    # Data
+    ask(store, "ana", password=WRONG_PASSWORD)
+    box.time = OPENS - timedelta(seconds=seconds_to_open)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("failed", "Usuario o contraseña incorrectos")}
+
+
+def test_changed_encryption_key_fails(store, box):
+    # Data
+    ask(store, "ana")
+    with store._transaction() as db:
+        db.execute("UPDATE users SET password = x'00'")
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("failed", "La clave de cifrado ha cambiado: vuelve a entrar")}
+
+
+@pytest.mark.parametrize(
+    ("answer", "detail"),
+    [
+        ({"bookState": FULL}, "La clase está llena"),
+        ({"bookState": -12, "errorMssg": "Penalización en curso.<br>Espera"}, "Penalización en curso. Espera"),
+        ({"bookState": -99}, "Respuesta desconocida: -99"),
+    ],
+)
+def test_rejected_booking_keeps_the_reason(store, box, answer, detail):
+    # Data
+    ask(store, "ana")
+
+    # Mock methods
+    box.book = Mock(return_value=answer)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("failed", detail)}
+
+
+def test_gives_up_when_the_class_starts(store, box):
+    # Data
+    ask(store, "ana")
+    box.time, box.opens = STARTS - timedelta(seconds=3), STARTS + timedelta(days=1)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("failed", "La clase ha empezado sin poder reservarla")}
+
+
+def test_run_keeps_going_after_unexpected_errors(store, box):
+    # Data
+    ask(store, "ana")
+    service = Booker(store, Event())
+
+    # Mock methods
+    stop = [None, KeyboardInterrupt]
+    with (
+        patch.object(Booker, "book_class", side_effect=RuntimeError) as book_class,
+        patch("booker.time.sleep", side_effect=stop) as sleep,
+        pytest.raises(KeyboardInterrupt),
+    ):
+        # Invoke method
+        service.run()
+
+    # Asserts
+    book_class.assert_called_with(CLASS_ID, STARTS)
+    assert sleep.call_count == 2
+
+
+def test_a_class_is_not_started_twice(store, box):
+    # Data
+    ask(store, "ana")
+    running, pool = {}, Mock()
+
+    # Mock methods
+    pool.submit.side_effect = lambda *_: Future()
+
+    # Invoke method
+    for _ in range(2):
+        Booker(store, Event())._start_due_classes(pool, running)
+
+    # Asserts
+    assert pool.submit.call_count == 1
+
+
+def test_database_errors_do_not_stop_the_booker(store, box):
+    # Data
+    pool = Mock()
+
+    # Mock methods
+    with patch.object(store, "pending", side_effect=sqlite3.OperationalError("locked")):
+        # Invoke method
+        Booker(store, Event())._start_due_classes(pool, {})
+
+    # Asserts
+    pool.submit.assert_not_called()
+
+
+def test_box_time_is_local_and_without_time_zone():
+    # Mock methods
+    with patch("booker.datetime") as clock:
+        clock.now.side_effect = lambda zone: datetime(2027, 1, 4, 7, 30, tzinfo=zone)
+
+        # Invoke method
+        now = booker.box_now()
+
+    # Asserts
+    assert now == OPENS
+    clock.now.assert_called_once_with(booker.BOX_TIMEZONE)

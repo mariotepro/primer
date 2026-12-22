@@ -1,0 +1,82 @@
+:root {
+  color-scheme: light dark;
+  --text: light-dark(#1b1d1f, #eceeef);
+  --muted: light-dark(#5c6368, #a3abb0);
+  --background: light-dark(#f6f7f7, #15181a);
+  --surface: light-dark(#fff, #1f2427);
+  --border: light-dark(#dde1e3, #343b3f);
+  --accent: light-dark(#0b6b4f, #5fd3ab);
+  --on-accent: light-dark(#fff, #0d1f19);
+  --warning: light-dark(#8a5300, #f0b95c);
+  --error: light-dark(#b3261e, #ff9d94);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--background);
+  color: var(--text);
+  font: 1rem/1.4 system-ui, sans-serif;
+}
+
+main { max-width: 40rem; margin: 0 auto; padding: 1rem; }
+header { display: flex; justify-content: space-between; align-items: center; }
+h1 { font-size: 1.5rem; margin: 0; }
+h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
+small, .muted { color: var(--muted); font-size: .875rem; }
+
+button {
+  min-height: 2.75rem;
+  padding: 0 1rem;
+  border: 1px solid var(--accent);
+  border-radius: .5rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+button.secondary { background: transparent; border-color: var(--border); color: var(--text); }
+
+.sign-in { display: grid; gap: 1rem; margin: 1.5rem 0; }
+.sign-in input {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: .25rem;
+  padding: 0 .75rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: inherit;
+  font: inherit;
+}
+
+.list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
+.list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; }
+.list li + li { border-top: 1px solid var(--border); }
+.list small { display: block; }
+
+.status { font-size: .875rem; font-weight: 600; color: var(--muted); }
+.status.booked { color: var(--accent); }
+.status.waitlisted { color: var(--warning); }
+.status.failed { color: var(--error); }
+
+.days { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: .5rem; margin-bottom: 1rem; }
+.days a {
+  padding: .375rem;
+  border: 1px solid var(--border);
+  border-radius: .5rem;
+  background: var(--surface);
+  color: inherit;
+  text-align: center;
+  text-decoration: none;
+  font-weight: 600;
+}
+.days span { display: block; font-size: .75rem; font-weight: 400; }
+.days a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.notice { padding: .75rem 1rem; border-left: 4px solid var(--error); background: var(--surface); }
+a { color: var(--accent); }
