@@ -1,14 +1,14 @@
 :root {
-  color-scheme: light dark;
-  --text: light-dark(#1b1d1f, #eceeef);
-  --muted: light-dark(#5c6368, #a3abb0);
-  --background: light-dark(#f6f7f7, #15181a);
-  --surface: light-dark(#fff, #1f2427);
-  --border: light-dark(#dde1e3, #343b3f);
-  --accent: light-dark(#0b6b4f, #5fd3ab);
-  --on-accent: light-dark(#fff, #0d1f19);
-  --warning: light-dark(#8a5300, #f0b95c);
-  --error: light-dark(#b3261e, #ff9d94);
+  color-scheme: dark;
+  --text: #eceeef;
+  --muted: #a3abb0;
+  --background: #15181a;
+  --surface: #1f2427;
+  --border: #343b3f;
+  --accent: #5fd3ab;
+  --on-accent: #0d1f19;
+  --warning: #f0b95c;
+  --error: #ff9d94;
 }
 
 * { box-sizing: border-box; }
@@ -59,9 +59,9 @@ button.secondary { background: transparent; border-color: var(--border); color: 
 .list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); overflow: hidden; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; }
 .list li + li { border-top: 1px solid var(--border); }
-.list small { display: block; }
+.list small, .list strong { display: block; }
 
-li.colored { background: light-dark(hsl(var(--hue) 85% 92%), hsl(var(--hue) 40% 17%)); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
+li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
 .status.booked { color: var(--accent); }
@@ -75,8 +75,9 @@ li.colored { background: light-dark(hsl(var(--hue) 85% 92%), hsl(var(--hue) 40% 
 .actions summary { min-height: 2.75rem; padding: .625rem 0; color: var(--error); cursor: pointer; }
 button.danger { background: transparent; border-color: var(--error); color: var(--error); }
 
-.days { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: .5rem; margin-bottom: 1rem; }
+.days { display: flex; gap: .5rem; margin-bottom: 1rem; padding-bottom: .5rem; overflow-x: auto; scrollbar-width: thin; }
 .days a {
+  flex: 0 0 3.25rem;
   padding: .375rem;
   border: 1px solid var(--border);
   border-radius: .5rem;
@@ -89,10 +90,12 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 .days span { display: block; font-size: .75rem; font-weight: 400; }
 .days a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 
-.filter { display: flex; flex-wrap: wrap; gap: .5rem; }
-.filter button.colored { background: light-dark(hsl(var(--hue) 85% 92%), hsl(var(--hue) 40% 17%)); border-color: hsl(var(--hue) 75% 50%); }
-.filter button { padding: 0 .75rem; font-size: .875rem; }
-.filter button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--background); }
+.filter { margin-bottom: 1rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); }
+.filter summary { padding: .625rem 1rem; font-weight: 600; cursor: pointer; }
+.filter form { padding: 0 1rem 1rem; }
+.filter label { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; cursor: pointer; }
+.filter input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: hsl(var(--hue) 75% 60%); }
+.filter button { margin-top: .5rem; }
 
 .password { margin: 1.5rem 0; padding: 1rem; border: 3px solid var(--accent); border-radius: .75rem; background: var(--surface); }
 .password h2 { margin: 0; font-size: 1.5rem; }

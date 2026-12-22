@@ -36,15 +36,25 @@
   </a>
   {% endfor %}
 </nav>
+<script>
+  // Bring the chosen day into view, as the bar always starts at today.
+  const chosenDay = document.querySelector(".days [aria-current]");
+  chosenDay.parentElement.scrollLeft = chosenDay.offsetLeft - (chosenDay.parentElement.clientWidth - chosenDay.offsetWidth) / 2;
+</script>
+
 {% if class_types %}
-<form method="post" action="{{ url_for('site.toggle_class_type') }}" class="filter" aria-label="Filtrar por tipo de clase">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <input type="hidden" name="day" value="{{ day }}">
-  <button class="secondary" aria-pressed="{{ 'false' if chosen_types else 'true' }}">Todas</button>
-  {% for type in class_types %}
-  <button class="secondary colored" style="--hue: {{ type | hue }}" name="class_type" value="{{ type }}" aria-pressed="{{ 'true' if type in chosen_types else 'false' }}">{{ type }}</button>
-  {% endfor %}
-</form>
+<details class="filter">
+  <summary>Filtrar: {{ chosen_types | sort | join(", ") or "todas las clases" }}</summary>
+  <form method="post" action="{{ url_for('site.filter_class_types') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="day" value="{{ day }}">
+    {% for type in class_types %}
+    <label style="--hue: {{ type | hue }}"><input type="checkbox" name="class_type" value="{{ type }}" {% if type in chosen_types %}checked{% endif %}>{{ type }}</label>
+    {% endfor %}
+    <small>Si no marcas ninguna, se ven todas.</small>
+    <button>Aplicar</button>
+  </form>
+</details>
 {% endif %}
 {% if updated_at %}<p class="muted">Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
@@ -53,8 +63,9 @@
   {% set mine = asked_by_class.get((item.id, item.starts_at)) %}
   <li class="colored" style="--hue: {{ item.className | hue }}">
     <div>
-      <strong>{{ item.time }} · {{ item.className }}</strong>
-      <small>{{ item.boxName.split(" / ")[-1] }} · {{ item.ocupation }}/{{ item.limit }} plazas</small>
+      {{ item.time }}
+      <strong>{{ item.className }}</strong>
+      <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} plazas</small>
     </div>
     {% if mine and mine.status == "booked" %}<span class="status booked">Reservada</span>
     {% elif mine and mine.status == "waitlisted" %}<span class="status waitlisted">En lista de espera</span>

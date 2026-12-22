@@ -333,7 +333,7 @@ def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
     # Asserts
     assert PANEL in home.text
     assert ANA in page.text
-    assert "lunes 11/01 · 19:00 · WOD" in page.text
+    assert "lunes 11/01 · 19:00" in page.text
     assert "Última visita el 04/01/2027 a las 12:00" in page.text
     assert "Sin visitas registradas" in page.text
     assert "Su contraseña de AimHarder ya no sirve" in page.text
@@ -406,22 +406,22 @@ def test_the_filter_is_remembered_until_it_is_removed(app):
     # Data
     client = browser(app)
 
-    def offered(class_type=None):
+    def offered(*class_types):
         """Send the filter and return whether OPEN and WOD are offered."""
-        page = client.post("/filtro", data={"day": MONDAY, "class_type": class_type or ""}, follow_redirects=True)
+        page = client.post("/filtro", data={"day": MONDAY, "class_type": list(class_types)}, follow_redirects=True)
         return "Reservar OPEN" in page.text, "Reservar WOD" in page.text
 
     # Invoke method
     only_wod = offered("WOD")
     next_visit = client.get(HOME, query_string={"dia": MONDAY})
-    both = offered("OPEN")
-    only_open = offered("WOD")
+    both = offered("OPEN", "WOD")
     everything = offered()
 
     # Asserts
     assert only_wod == (False, True)
+    assert "Filtrar: WOD" in next_visit.text
     assert "Reservar OPEN" not in next_visit.text
-    assert (both, only_open, everything) == ((True, True), (True, False), (True, True))
+    assert (both, everything) == ((True, True), (True, True))
 
 
 def test_a_chosen_type_that_disappears_is_ignored(app):

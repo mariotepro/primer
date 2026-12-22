@@ -214,10 +214,9 @@ def schedule() -> str:
 
 
 @site.post("/filtro")
-def toggle_class_type() -> Response:
-    """Add or remove a type from the filter, which is remembered with the session. Without a type, show them all."""
-    chosen = request.form.get("class_type")
-    session[CLASS_TYPES] = sorted({chosen} ^ set(session.get(CLASS_TYPES, []))) if chosen else []
+def filter_class_types() -> Response:
+    """Show only the chosen types, or all if there are none. They are remembered with the session."""
+    session[CLASS_TYPES] = request.form.getlist("class_type")
     return redirect(url_for(SCHEDULE, dia=request.form["day"]))
 
 
