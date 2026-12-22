@@ -130,6 +130,8 @@ class Booker:
         request = ready[0] if ready else min(waiting, key=lambda r: errors[r.id])
         try:
             finished = self._attempt(request, sessions, check_first=request.id in errors)
+            # Only errors in a row count.
+            errors.pop(request.id, None)
         except LoginError as error:
             self._fail(request, error)
             finished = True
@@ -150,7 +152,7 @@ class Booker:
         if check_first:
             # After an error the booking may have been made, so look before repeating it.
             state = next((c["bookState"] for c in client.classes(day) if c["id"] == request.class_id), None)
-        answer = client.book(request.class_id, day) if state is None else {"bookState": state}
+        answer = {"bookState": state} if state in RESULTS else client.book(request.class_id, day)
         code = answer.get("bookState")
         LOGGER.debug("Request %s: bookState %s", request.id, code)
         if code == aimharder.TOO_EARLY:

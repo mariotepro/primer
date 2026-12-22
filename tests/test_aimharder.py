@@ -62,6 +62,15 @@ def test_sign_in_rejected(http, answer, status, error):
     http.get.assert_not_called()
 
 
+def test_sign_in_answer_that_is_not_json(http):
+    # Mock methods
+    http.post.return_value.json.side_effect = requests.JSONDecodeError("", "", 0)
+
+    # Asserts
+    with pytest.raises(ConnectionError):
+        AimHarder("ana", "clave")
+
+
 @pytest.mark.parametrize("outcome", [requests.ConnectionError(f"/setrefresh?token={TOKEN}"), response(status=500)])
 def test_session_errors_do_not_show_the_token(http, outcome):
     # Mock methods

@@ -53,7 +53,7 @@ class AimHarder:
         response.raise_for_status()
         try:
             return response.json()["data"]["auth"]["refreshToken"]
-        except (KeyError, TypeError):
+        except (KeyError, TypeError, ValueError):
             raise ConnectionError("AimHarder ha cambiado la respuesta del acceso") from None
 
     def _open_session(self, token: str, fingerprint: str) -> None:

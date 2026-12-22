@@ -135,6 +135,34 @@ def test_after_five_errors_the_admin_lets_the_others_go_ahead(store, box):
     assert results(store) == {ADMIN: ("booked", ""), "ana": ("booked", "")}
 
 
+def test_only_errors_in_a_row_make_the_admin_yield(store, box):
+    # Data
+    ask(store, ADMIN, "ana")
+    box.opens = OPENS + timedelta(seconds=9)
+    error = (requests.ConnectionError(), False)
+    box.failures = [error] * 4 + [(None, True)] + [error] * 4
+
+    # Invoke method
+    Booker(store).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    order = [username for username, _ in box.calls]
+    assert order == [ADMIN] * 10 + ["ana"]
+
+
+def test_unknown_state_after_an_error_does_not_replace_the_booking(store, box):
+    # Data
+    ask(store, "ana")
+    box.booked["ana"] = -99
+    box.failures = [(requests.ConnectionError(), False)]
+
+    # Invoke method
+    Booker(store).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("booked", "")}
+
+
 def test_stuck_requests_take_turns(store, box):
     # Data
     ask(store, "ana", "luis")
