@@ -25,7 +25,8 @@
   <div class="actions">
     <form method="post" action="{{ url_for('site.panel.unblock_user' if person.blocked else 'site.panel.block_user', user_id=person.id) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <button class="secondary" aria-label="{{ 'Desbloquear' if person.blocked else 'Bloquear' }} a {{ person.username }}">{{ "Desbloquear" if person.blocked else "Bloquear" }}</button>
+      {% if person.blocked %}<button class="secondary" aria-label="Desbloquear a {{ person.username }}">Desbloquear</button>
+      {% else %}<button class="secondary" aria-label="Bloquear a {{ person.username }}">Bloquear</button>{% endif %}
     </form>
     <details>
       <summary aria-label="Borrar a {{ person.username }}">Borrar</summary>
