@@ -146,7 +146,8 @@ def info() -> str:
 @site.post("/entrar")
 def submit_sign_in() -> Response | tuple[str, int]:
     """Check the credentials with AimHarder and create or update the user."""
-    username, password = request.form["username"], request.form["password"]
+    # AimHarder has to check the same name that identifies the user here, or one could pass for another.
+    username, password = request.form["username"].strip().lower(), request.form["password"]
     try:
         AimHarder(username, password)
     except LoginError as error:
@@ -166,7 +167,7 @@ def submit_sign_in() -> Response | tuple[str, int]:
         # The first user does not have to wait for the next turn.
         watcher.wake.set()
     session.permanent = True
-    session[USERNAME] = username.strip().lower()
+    session[USERNAME] = username
     return redirect(url_for(SCHEDULE))
 
 

@@ -97,6 +97,15 @@ def test_wrong_password_does_not_create_the_user(app, store, aimharder):
     assert store.user(ANA) is None
 
 
+def test_aimharder_checks_the_same_name_that_is_stored(app, store, aimharder):
+    # Invoke method
+    browser(app, " ANA@box.es ")
+
+    # Asserts
+    aimharder.assert_called_once_with(ANA, "buena")
+    assert store.user(ANA) is not None
+
+
 def test_forms_without_token_are_rejected(app, store):
     # Data
     client = browser(app)
