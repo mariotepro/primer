@@ -2,7 +2,7 @@
 
 import logging
 import secrets
-from datetime import date
+from datetime import date, datetime
 
 import requests
 
@@ -28,6 +28,11 @@ class LoginError(Exception):
 
 class SessionExpired(Exception):
     """The session, which lasts about 30 minutes, is over and a new sign-in is needed."""
+
+
+def start_time(item: dict, day: date) -> datetime:
+    """Return when a class starts. Its timeid is the start time and the length in minutes, like 0730_60."""
+    return datetime.strptime(f"{day} {item['timeid'][:4]}", "%Y-%m-%d %H%M")
 
 
 class AimHarder:

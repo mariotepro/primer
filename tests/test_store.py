@@ -100,3 +100,18 @@ def test_errors_roll_back_and_reach_the_caller(store):
     with pytest.raises(sqlite3.IntegrityError):
         store.add_request(user_id, CLASS_ID, None, STARTS)
     assert store.user_requests(user_id, since=STARTS) == []
+
+
+def test_a_status_that_changed_meanwhile_is_not_overwritten(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
+    [seen_pending] = store.active_requests(since=STARTS)
+    store.finish(1, BOOKED)
+
+    # Invoke method
+    store.change_status(seen_pending, FAILED, "motivo")
+
+    # Asserts
+    [request] = store.user_requests(user_id, since=STARTS)
+    assert (request["status"], request["detail"]) == (BOOKED, "")

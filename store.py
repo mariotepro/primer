@@ -1,10 +1,11 @@
 """Users and requested classes, in SQLite. AimHarder passwords are stored encrypted."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 from cryptography.fernet import Fernet
 
@@ -29,6 +30,11 @@ CREATE TABLE IF NOT EXISTS requests (
     detail TEXT NOT NULL DEFAULT '',
     UNIQUE (user_id, class_id, starts_at)
 );
+CREATE TABLE IF NOT EXISTS schedule (
+    day TEXT PRIMARY KEY,
+    classes TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -41,6 +47,17 @@ class Request:
     encrypted_password: bytes
     class_id: int
     starts_at: datetime
+
+
+@dataclass(frozen=True)
+class UserRequest:
+    """Request that is pending or has a place, with what is needed to check it."""
+
+    id: int
+    user_id: int
+    class_id: int
+    starts_at: datetime
+    status: str
 
 
 class Store:
@@ -80,6 +97,27 @@ class Store:
         """Return the username and encrypted password, or None if the user does not exist."""
         with self._transaction() as db:
             return db.execute("SELECT username, password FROM users WHERE id = ?", (user_id,)).fetchone()
+
+    def users(self) -> list[sqlite3.Row]:
+        """Return the id, username and encrypted password of all users, the admin first."""
+        with self._transaction() as db:
+            return db.execute(
+                "SELECT id, username, password FROM users ORDER BY username = ? DESC, id", (self.admin,)
+            ).fetchall()
+
+    def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
+        """Replace the classes of a day."""
+        with self._transaction() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO schedule (day, classes, updated_at) VALUES (?, ?, ?)",
+                (day.isoformat(), json.dumps(classes), updated_at.isoformat()),
+            )
+
+    def schedule(self, day: date) -> tuple[list[dict], datetime] | None:
+        """Return the classes of a day and when they were read, or None if they have not been read yet."""
+        with self._transaction() as db:
+            row = db.execute("SELECT classes, updated_at FROM schedule WHERE day = ?", (day.isoformat(),)).fetchone()
+        return (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"])) if row else None
 
     def add_request(self, user_id: int, class_id: int, class_name: str, starts_at: datetime) -> None:
         """Ask for a class. Asking again reopens the request, as it may have failed or been cancelled in AimHarder."""
@@ -121,6 +159,26 @@ class Store:
             Request(id_, username, password, class_id, datetime.fromisoformat(starts_at))
             for id_, username, password, class_id, starts_at in rows
         ]
+
+    def active_requests(self, since: datetime) -> list[UserRequest]:
+        """Return the requests that have not failed, for classes starting from a given moment."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT id, user_id, class_id, starts_at, status FROM requests WHERE status != ? AND starts_at >= ?",
+                (FAILED, since.isoformat()),
+            ).fetchall()
+        return [
+            UserRequest(id_, user_id, class_id, datetime.fromisoformat(starts_at), status)
+            for id_, user_id, class_id, starts_at, status in rows
+        ]
+
+    def change_status(self, request: UserRequest, status: str, detail: str) -> None:
+        """Update a request, unless its status has changed since it was read."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE requests SET status = ?, detail = ? WHERE id = ? AND status = ?",
+                (status, detail, request.id, request.status),
+            )
 
     def finish(self, request_id: int, status: str, detail: str = "") -> None:
         """Record the result of a request."""

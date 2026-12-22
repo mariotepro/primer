@@ -2,14 +2,15 @@
 
 import logging
 import runpy
-from datetime import datetime
+from datetime import date, datetime
 from unittest.mock import patch
 
 import pytest
 import requests
 
-from aimharder import LoginError, SessionExpired
-from conftest import ADMIN
+from aimharder import LoginError
+from conftest import ADMIN, box_class
+from watcher import Watcher
 from web import create_app
 
 NOW = datetime(2027, 1, 4, 12, 0)
@@ -22,37 +23,30 @@ SIGN_IN = "/entrar"
 REQUESTS = "/reservas"
 
 
-def box_class(class_id, hour, name, cancelled_id=None, book_state=None):
-    """Class with the fields that the website uses."""
-    return {
-        "id": class_id,
-        "timeid": f"{hour}00_60",
-        "time": f"{hour}:00",
-        "className": name,
-        "boxName": "The Monkey box / BOX 6",
-        "ocupation": 0,
-        "limit": 18,
-        "bookState": book_state,
-        "cancelledId": cancelled_id,
-    }
-
-
 @pytest.fixture
 def aimharder():
-    """Mocked AimHarder client, with the clock stopped."""
+    """Mocked sign-in, with the clock stopped."""
     with patch("web.AimHarder") as client, patch("web.box_now", return_value=NOW):
-        client.return_value.classes.side_effect = lambda _: [
-            box_class(OPEN_ID, "10", "OPEN"),
-            box_class(WOD_ID, "19", "WOD"),
-            box_class(CANCELLED_ID, "20", "CORE", cancelled_id=5),
-        ]
         yield client
 
 
 @pytest.fixture
-def app(store, aimharder):
-    """Website on an empty database."""
-    website = create_app(store, "clave")
+def watcher(store):
+    """Watcher that is not running, with the same stored classes today and on Monday."""
+    classes = [
+        box_class(OPEN_ID, "10", "OPEN"),
+        box_class(WOD_ID, "19", "WOD"),
+        box_class(CANCELLED_ID, "20", "CORE", cancelled_id=5),
+    ]
+    for day in (NOW.date(), date.fromisoformat(MONDAY)):
+        store.save_schedule(day, classes, NOW)
+    return Watcher(store)
+
+
+@pytest.fixture
+def app(store, watcher, aimharder):
+    """Website on a database that only has the schedule."""
+    website = create_app(store, watcher, "clave")
     website.config["WTF_CSRF_ENABLED"] = False
     return website
 
@@ -168,19 +162,19 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     assert left_after_ana == []
 
 
-@pytest.mark.parametrize(("book_state", "label"), [(1, "Reservada"), (0, "En lista de espera")])
-def test_shows_bookings_made_in_aimharder(app, aimharder, book_state, label):
+@pytest.mark.parametrize(("status", "label"), [("booked", "Reservada"), ("waitlisted", "En lista de espera")])
+def test_booked_classes_are_not_offered_again(app, store, status, label):
     # Data
     client = browser(app)
-
-    # Mock methods
-    aimharder.return_value.classes.side_effect = lambda _: [box_class(WOD_ID, "19", "WOD", book_state=book_state)]
+    ask(client)
+    store.finish(1, status)
 
     # Invoke method
-    page = client.get(HOME)
+    page = client.get(HOME, query_string={"dia": MONDAY})
 
     # Asserts
-    assert label in page.text
+    assert page.text.count(label) == 2
+    assert "Reservar WOD" not in page.text
 
 
 def test_shows_why_a_request_failed_and_offers_it_again(app, store):
@@ -197,46 +191,61 @@ def test_shows_why_a_request_failed_and_offers_it_again(app, store):
     assert "Reservar WOD a las 19:00" in page.text
 
 
-def test_expired_session_is_renewed(app, aimharder):
+def test_pages_are_served_without_asking_aimharder(app, aimharder):
     # Data
     client = browser(app)
-
-    # Mock methods
-    aimharder.return_value.classes.side_effect = [SessionExpired, [box_class(WOD_ID, "19", "WOD")]]
 
     # Invoke method
     page = client.get(HOME)
 
     # Asserts
-    assert "WOD" in page.text
-    assert aimharder.call_count == 2
+    assert "Actualizado el 04/01 a las 12:00" in page.text
+    aimharder.return_value.classes.assert_not_called()
 
 
-def test_rejected_stored_password_asks_to_sign_in_again(app, aimharder):
+def test_first_sign_in_wakes_the_watcher_and_the_page_waits(app, store, watcher):
+    # Data
+    with store._transaction() as db:
+        db.execute("DELETE FROM schedule")
+
+    # Invoke method
+    page = browser(app).get(HOME)
+
+    # Asserts
+    assert watcher.wake.is_set()
+    assert "Cargando el horario" in page.text
+    assert 'http-equiv="refresh"' in page.text
+
+
+def test_sign_in_does_not_wake_the_watcher_when_there_is_a_schedule(app, watcher):
+    # Invoke method
+    browser(app)
+
+    # Asserts
+    assert not watcher.wake.is_set()
+
+
+def test_rejected_stored_password_asks_to_sign_in_again(app, watcher):
     # Data
     client = browser(app)
-
-    # Mock methods
-    aimharder.return_value.classes.side_effect = SessionExpired
-    aimharder.side_effect = LoginError
+    watcher.rejected.add(1)
 
     # Invoke method
     page = client.get(HOME, follow_redirects=True)
+    browser(app)
 
     # Asserts
     assert "Tu contraseña guardada ya no sirve" in page.text
+    assert watcher.rejected == set()
 
 
 @pytest.mark.parametrize("error", [requests.Timeout, ConnectionError])
 def test_explains_that_aimharder_is_down(app, aimharder, error):
-    # Data
-    client = browser(app)
-
     # Mock methods
-    aimharder.return_value.classes.side_effect = error
+    aimharder.side_effect = error
 
     # Invoke method
-    page = client.get(HOME)
+    page = app.test_client().post(SIGN_IN, data={"username": ANA, "password": "buena"})
 
     # Asserts
     assert page.status_code == 502
@@ -256,7 +265,8 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
         runpy.run_module("web", run_name="__main__")
 
     # Asserts
-    thread.return_value.start.assert_called_once_with()
-    assert thread.call_args.kwargs["target"].__name__ == "run"
+    targets = [call.kwargs["target"].__qualname__ for call in thread.call_args_list]
+    assert targets == ["Watcher.run", "Booker.run"]
+    assert thread.return_value.start.call_count == 2
     assert serve.call_args.kwargs == {"port": 8000}
     assert not logging.getLogger("urllib3").isEnabledFor(logging.DEBUG)

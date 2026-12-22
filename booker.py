@@ -5,6 +5,7 @@ import sqlite3
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
+from threading import Event
 from zoneinfo import ZoneInfo
 
 import requests
@@ -46,12 +47,22 @@ def box_now() -> datetime:
     return datetime.now(BOX_TIMEZONE).replace(tzinfo=None)
 
 
+def sign_in(store: Store, username: str, encrypted_password: bytes) -> AimHarder:
+    """Open a session with the stored password, raising LoginError if it no longer works."""
+    try:
+        password = store.fernet.decrypt(encrypted_password).decode()
+    except InvalidToken:
+        raise LoginError("La clave de cifrado ha cambiado: vuelve a entrar") from None
+    return AimHarder(username, password)
+
+
 class Booker:
     """Watches the pending requests and books them."""
 
-    def __init__(self, store: Store):
-        """Take the requests from the given store."""
+    def __init__(self, store: Store, round_over: Event):
+        """Take the requests from the given store, and set round_over after booking each class."""
         self.store = store
+        self.round_over = round_over
 
     def run(self) -> None:
         """Book forever. Each class has its own thread, so classes opening together do not wait for each other."""
@@ -96,6 +107,7 @@ class Booker:
                 time.sleep(min(POLL_SECONDS, opens_in))
             else:
                 self._serve_next(waiting, sessions, errors)
+        self.round_over.set()
 
     def _due(self) -> list[Request]:
         """Return the pending requests whose class is open or about to open."""
@@ -116,11 +128,7 @@ class Booker:
     def _session(self, request: Request, sessions: dict[str, AimHarder]) -> AimHarder:
         """Return the user's session, signing in if there is none."""
         if request.username not in sessions:
-            try:
-                password = self.store.fernet.decrypt(request.encrypted_password).decode()
-            except InvalidToken:
-                raise LoginError("La clave de cifrado ha cambiado: vuelve a entrar") from None
-            sessions[request.username] = AimHarder(request.username, password)
+            sessions[request.username] = sign_in(self.store, request.username, request.encrypted_password)
         return sessions[request.username]
 
     def _serve_next(self, waiting: list[Request], sessions: dict[str, AimHarder], errors: dict[int, int]) -> None:
