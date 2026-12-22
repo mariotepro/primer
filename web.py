@@ -32,6 +32,7 @@ from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 PORT = 8000
+MAX_NAME_LENGTH = 40
 # Color of each class type, as a hue in degrees, chosen so that the current types of the box do not look alike.
 HUES = {
     "HALTEROFILIA": 0,
@@ -98,14 +99,14 @@ def hue(class_type: str) -> int:
 @site.before_request
 def require_user() -> Response | None:
     """Send to the sign-in page who has not signed in, is blocked or has a stored password that no longer works."""
-    if request.endpoint in PUBLIC:
-        return None
     store = current_app.config["STORE"]
     user = store.user(session.get(USERNAME, ""))
     if user and not user["blocked"] and user["id"] not in current_app.config["WATCHER"].rejected:
         store.record_visit(user["id"], box_now())
         g.user = user
         g.is_admin = user["username"] == store.admin
+        return None
+    if request.endpoint in PUBLIC:
         return None
     session.clear()
     if user:
@@ -133,21 +134,20 @@ def aimharder_down(error: Exception) -> tuple[str, int]:
 @site.get("/entrar")
 def sign_in() -> str | Response:
     """Show the sign-in form, or the schedule to who is already signed in."""
-    return redirect(url_for(SCHEDULE)) if USERNAME in session else render_template(SIGN_IN_PAGE)
+    return redirect(url_for(SCHEDULE)) if "user" in g else render_template(SIGN_IN_PAGE)
 
 
 @site.get("/info")
 def info() -> str:
     """Explain what the app does and which data it stores."""
-    # The admin's account cannot be deleted, so the button is not offered.
-    can_delete = session.get(USERNAME, current_app.config["STORE"].admin) != current_app.config["STORE"].admin
-    return render_template("info.html", can_delete=can_delete)
+    return render_template("info.html")
 
 
 @site.post("/entrar")
 def submit_sign_in() -> Response | tuple[str, int]:
     """Check the credentials with AimHarder and create or update the user."""
-    username, password = request.form["username"], request.form["password"]
+    # AimHarder has to check the same name that identifies the user here, or one could pass for another.
+    username, password = request.form["username"].strip().lower(), request.form["password"]
     try:
         AimHarder(username, password)
     except LoginError as error:
@@ -167,7 +167,7 @@ def submit_sign_in() -> Response | tuple[str, int]:
         # The first user does not have to wait for the next turn.
         watcher.wake.set()
     session.permanent = True
-    session[USERNAME] = username.strip().lower()
+    session[USERNAME] = username
     return redirect(url_for(SCHEDULE))
 
 
@@ -178,7 +178,21 @@ def sign_out() -> Response:
     return redirect(url_for(SIGN_IN))
 
 
-@site.post("/cuenta/borrar")
+@site.get("/perfil")
+def profile() -> str:
+    """Show the user's own data."""
+    return render_template("profile.html", max_name_length=MAX_NAME_LENGTH)
+
+
+@site.post("/perfil")
+def save_profile() -> Response:
+    """Change the user's name in Primer. AimHarder is not told."""
+    current_app.config["STORE"].rename_user(g.user["id"], request.form["name"].strip()[:MAX_NAME_LENGTH])
+    flash("Perfil guardado.")
+    return redirect(url_for("site.profile"))
+
+
+@site.post("/perfil/borrar")
 def delete_account() -> Response:
     """Delete the user's own account, with their stored password and requests."""
     current_app.config["STORE"].delete_user(g.user["id"])

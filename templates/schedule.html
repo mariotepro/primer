@@ -10,11 +10,7 @@
 {% endmacro %}
 
 {% block content %}
-<header>
-  <h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="40" height="40">Primer</h1>
-  {% if g.is_admin %}<a href="{{ url_for('site.panel.users') }}">Usuarios</a>{% endif %}
-  <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Salir</button></form>
-</header>
+<h1 class="visually-hidden">Reservas</h1>
 
 {% if asked %}
 <h2>Mis clases</h2>
@@ -82,5 +78,4 @@
   <li>{% if updated_at %}No quedan clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario tarda unos segundos en cargarse. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a mirar</a>{% endif %}</li>
   {% endfor %}
 </ul>
-<p class="muted"><a href="{{ url_for('site.info') }}">Info y datos que guardamos</a></p>
 {% endblock %}

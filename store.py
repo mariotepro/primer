@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS schedule (
 NEW_USER_COLUMNS = {
     "blocked": "ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0",
     "last_seen": "ALTER TABLE users ADD COLUMN last_seen TEXT",
+    "name": "ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''",
 }
 
 
@@ -117,6 +118,11 @@ class Store:
         """Record when the user last used the website."""
         with self._transaction() as db:
             db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (seen_at.isoformat(), user_id))
+
+    def rename_user(self, user_id: int, name: str) -> None:
+        """Change the name shown for a user. With an empty one, their email is shown."""
+        with self._transaction() as db:
+            db.execute("UPDATE users SET name = ? WHERE id = ?", (name, user_id))
 
     def set_blocked(self, user_id: int, blocked: bool) -> None:
         """Block or unblock a user, who keeps their requests. The admin cannot be blocked."""
