@@ -52,7 +52,7 @@ class Watcher:
         """Update the schedule with the first user that can sign in, and check the requests of everyone."""
         active = self.store.active_requests(since=box_now())
         schedule_saved = False
-        for user in self.store.users():
+        for user in (u for u in self.store.users() if not u["blocked"]):
             mine = [r for r in active if r.user_id == user["id"]]
             if schedule_saved and not mine:
                 continue
@@ -66,8 +66,9 @@ class Watcher:
             except LoginError as error:
                 LOGGER.warning("User %s has to sign in again: %s", user["id"], error)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
-                # The user may have signed in with a new password while this one was being tried.
-                if self.store.user(user["id"])["password"] == user["password"]:
+                # Meanwhile the user may have signed in with a new password, or have been deleted.
+                current = self.store.user(user["username"])
+                if current and current["password"] == user["password"]:
                     self.rejected.add(user["id"])
             except (SessionExpired, requests.RequestException, ConnectionError) as error:
                 LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)

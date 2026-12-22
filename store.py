@@ -37,6 +37,12 @@ CREATE TABLE IF NOT EXISTS schedule (
 );
 """
 
+# Columns added after the first version, for the databases that already exist.
+NEW_USER_COLUMNS = {
+    "blocked": "ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0",
+    "last_seen": "ALTER TABLE users ADD COLUMN last_seen TEXT",
+}
+
 
 @dataclass(frozen=True)
 class Request:
@@ -70,6 +76,10 @@ class Store:
         self.admin = admin.strip().lower()
         with self._transaction() as db:
             db.executescript(SCHEMA)
+            existing = {column["name"] for column in db.execute("PRAGMA table_info(users)")}
+            for name, statement in NEW_USER_COLUMNS.items():
+                if name not in existing:
+                    db.execute(statement)
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -93,17 +103,32 @@ class Store:
             ).fetchone()
         return row["id"]
 
-    def user(self, user_id: int) -> sqlite3.Row | None:
-        """Return the username and encrypted password, or None if the user does not exist."""
+    def user(self, username: str) -> sqlite3.Row | None:
+        """Return a user, or None if they do not exist. Ids are not used here: SQLite reuses those of deleted users."""
         with self._transaction() as db:
-            return db.execute("SELECT username, password FROM users WHERE id = ?", (user_id,)).fetchone()
+            return db.execute("SELECT * FROM users WHERE username = ?", (username.strip().lower(),)).fetchone()
 
     def users(self) -> list[sqlite3.Row]:
-        """Return the id, username and encrypted password of all users, the admin first."""
+        """Return all users, the admin first."""
         with self._transaction() as db:
-            return db.execute(
-                "SELECT id, username, password FROM users ORDER BY username = ? DESC, id", (self.admin,)
-            ).fetchall()
+            return db.execute("SELECT * FROM users ORDER BY username = ? DESC, id", (self.admin,)).fetchall()
+
+    def record_visit(self, user_id: int, seen_at: datetime) -> None:
+        """Record when the user last used the website."""
+        with self._transaction() as db:
+            db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (seen_at.isoformat(), user_id))
+
+    def set_blocked(self, user_id: int, blocked: bool) -> None:
+        """Block or unblock a user, who keeps their requests. The admin cannot be blocked."""
+        with self._transaction() as db:
+            db.execute("UPDATE users SET blocked = ? WHERE id = ? AND username != ?", (blocked, user_id, self.admin))
+
+    def delete_user(self, user_id: int) -> None:
+        """Delete a user and their requests. The admin cannot be deleted."""
+        with self._transaction() as db:
+            deleted = db.execute("DELETE FROM users WHERE id = ? AND username != ?", (user_id, self.admin))
+            if deleted.rowcount:
+                db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
         """Replace the classes of a day."""
@@ -146,12 +171,15 @@ class Store:
             )
 
     def pending(self, until: datetime) -> list[Request]:
-        """Return pending requests for classes starting up to a moment: the admin's first, then in order of arrival."""
+        """Return pending requests for classes starting up to a moment: the admin's first, then in order of arrival.
+
+        Those of blocked users are left out, so they are not booked.
+        """
         with self._transaction() as db:
             rows = db.execute(
                 "SELECT r.id, u.username, u.password, r.class_id, r.starts_at "
                 "FROM requests r JOIN users u ON u.id = r.user_id "
-                "WHERE r.status = ? AND r.starts_at <= ? "
+                "WHERE r.status = ? AND r.starts_at <= ? AND NOT u.blocked "
                 "ORDER BY u.username = ? DESC, r.id",
                 (PENDING, until.isoformat(), self.admin),
             ).fetchall()

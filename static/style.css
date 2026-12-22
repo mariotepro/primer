@@ -21,8 +21,10 @@ body {
 }
 
 main { max-width: 40rem; margin: 0 auto; padding: 1rem; }
-header { display: flex; justify-content: space-between; align-items: center; }
+header { display: flex; align-items: center; gap: 1rem; }
+header h1 { margin-right: auto; }
 h1 { font-size: 1.5rem; margin: 0; }
+.brand { display: flex; align-items: center; gap: .5rem; }
 h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
 small, .muted { color: var(--muted); font-size: .875rem; }
 
@@ -54,15 +56,24 @@ button.secondary { background: transparent; border-color: var(--border); color: 
   font: inherit;
 }
 
-.list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
+.list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); overflow: hidden; }
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; }
 .list li + li { border-top: 1px solid var(--border); }
 .list small { display: block; }
+
+li.colored { background: light-dark(hsl(var(--hue) 85% 92%), hsl(var(--hue) 40% 17%)); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
 .status.booked { color: var(--accent); }
 .status.waitlisted { color: var(--warning); }
 .status.failed { color: var(--error); }
+
+.user { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
+.user h2 { margin: 0; overflow-wrap: anywhere; }
+.user .list { margin: .75rem 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
+.actions summary { min-height: 2.75rem; padding: .625rem 0; color: var(--error); cursor: pointer; }
+button.danger { background: transparent; border-color: var(--error); color: var(--error); }
 
 .days { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: .5rem; margin-bottom: 1rem; }
 .days a {
@@ -77,6 +88,15 @@ button.secondary { background: transparent; border-color: var(--border); color: 
 }
 .days span { display: block; font-size: .75rem; font-weight: 400; }
 .days a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.filter { display: flex; flex-wrap: wrap; gap: .5rem; }
+.filter button.colored { background: light-dark(hsl(var(--hue) 85% 92%), hsl(var(--hue) 40% 17%)); border-color: hsl(var(--hue) 75% 50%); }
+.filter button { padding: 0 .75rem; font-size: .875rem; }
+.filter button[aria-pressed="true"] { background: var(--text); border-color: var(--text); color: var(--background); }
+
+.password { margin: 1.5rem 0; padding: 1rem; border: 3px solid var(--accent); border-radius: .75rem; background: var(--surface); }
+.password h2 { margin: 0; font-size: 1.5rem; }
+.password p { font-size: 1.125rem; font-weight: 600; }
 
 .notice { padding: .75rem 1rem; border-left: 4px solid var(--error); background: var(--surface); }
 a { color: var(--accent); }

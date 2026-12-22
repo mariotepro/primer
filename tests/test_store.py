@@ -1,11 +1,14 @@
 """Tests of the database."""
 
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 
 import pytest
+from cryptography.fernet import Fernet
 
-from store import BOOKED, FAILED, PENDING
+from conftest import ADMIN
+from store import BOOKED, FAILED, PENDING, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
 CLASS_ID = 10
@@ -21,7 +24,7 @@ def test_saving_a_user_again_updates_the_encrypted_password(store):
     second_id = store.save_user("ana@box.es", PASSWORD)
 
     # Asserts
-    user = store.user(first_id)
+    user = store.user("ana@box.es")
     assert second_id == first_id
     assert user["username"] == "ana@box.es"
     assert PASSWORD.encode() not in user["password"]
@@ -30,7 +33,7 @@ def test_saving_a_user_again_updates_the_encrypted_password(store):
 
 def test_unknown_user(store):
     # Invoke method
-    user = store.user(99)
+    user = store.user("nadie")
 
     # Asserts
     assert user is None
@@ -115,3 +118,64 @@ def test_a_status_that_changed_meanwhile_is_not_overwritten(store):
     # Asserts
     [request] = store.user_requests(user_id, since=STARTS)
     assert (request["status"], request["detail"]) == (BOOKED, "")
+
+
+def test_databases_of_the_first_version_are_updated(tmp_path):
+    # Data
+    path = str(tmp_path / "old.db")
+    key = Fernet.generate_key().decode()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, password BLOB NOT NULL)")
+        db.execute("INSERT INTO users (username, password) VALUES ('ana', 'cifrada')")
+
+    # Invoke method
+    Store(path, key, ADMIN)
+    user = Store(path, key, ADMIN).user("ana")
+
+    # Asserts
+    assert (user["password"], user["blocked"], user["last_seen"]) == ("cifrada", 0, None)
+
+
+def test_requests_of_blocked_users_wait(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
+
+    # Invoke method
+    store.set_blocked(user_id, True)
+    while_blocked = store.pending(until=STARTS)
+    store.set_blocked(user_id, False)
+    after = store.pending(until=STARTS)
+
+    # Asserts
+    assert while_blocked == []
+    assert len(after) == 1
+
+
+def test_deleting_a_user_only_deletes_their_requests(store):
+    # Data
+    ana, luis = store.save_user("ana", PASSWORD), store.save_user("luis", PASSWORD)
+    for user_id in (ana, luis):
+        store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
+
+    # Invoke method
+    store.delete_user(ana)
+
+    # Asserts
+    assert store.user("ana") is None
+    assert store.user_requests(ana, since=STARTS) == []
+    assert len(store.user_requests(luis, since=STARTS)) == 1
+
+
+def test_the_admin_cannot_be_blocked_or_deleted(store):
+    # Data
+    admin_id = store.save_user(ADMIN, PASSWORD)
+    store.add_request(admin_id, CLASS_ID, CLASS_NAME, STARTS)
+
+    # Invoke method
+    store.set_blocked(admin_id, True)
+    store.delete_user(admin_id)
+
+    # Asserts
+    assert store.user(ADMIN)["blocked"] == 0
+    assert len(store.user_requests(admin_id, since=STARTS)) == 1

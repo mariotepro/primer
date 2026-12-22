@@ -7,7 +7,7 @@ Aplicación de reserva por adelantado de clases en Aimharder
    | Variable | Valor |
    |---|---|
    | `PRIMER_KEY` | La salida de `openssl rand -base64 32 \| tr '+/' '-_'` |
-   | `PRIMER_ADMIN` | El correo de AimHarder de quien reserva siempre primero |
+   | `PRIMER_ADMIN` | El correo de AimHarder del administrador: reserva siempre primero y es el único que ve el panel de usuarios (`/admin`) |
 
    `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde o cambia, todos los usuarios tienen que volver a entrar.
 
@@ -19,8 +19,8 @@ Los datos quedan en el volumen `data`.
 ## Publicar una versión
 ```sh
 docker login code.mariote.pro
-docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:1.3 .
-docker push code.mariote.pro/mariote/primer:1.3
+docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:1.4 .
+docker push code.mariote.pro/mariote/primer:1.4
 ```
 
 Después cambia la etiqueta en `compose.yaml` y en el stack, y vuelve a desplegar.
