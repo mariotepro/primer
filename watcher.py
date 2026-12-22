@@ -66,7 +66,9 @@ class Watcher:
             except LoginError as error:
                 LOGGER.warning("User %s has to sign in again: %s", user["id"], error)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
-                self.rejected.add(user["id"])
+                # The user may have signed in with a new password while this one was being tried.
+                if self.store.user(user["id"])["password"] == user["password"]:
+                    self.rejected.add(user["id"])
             except (SessionExpired, requests.RequestException, ConnectionError) as error:
                 LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
@@ -85,13 +87,15 @@ class Watcher:
         """Record the places that the user has lost, or has got from the waiting list."""
         for day in sorted({r.starts_at.date() for r in bookings}):
             classes = client.classes(day)
-            states = {c["id"]: c["bookState"] for c in classes if c["cancelledId"] is None}
+            cancelled = {c["id"] for c in classes if c["cancelledId"] is not None}
+            states = {c["id"]: c["bookState"] for c in classes if c["id"] not in cancelled}
             # An empty day is more likely a failed answer than every class being cancelled.
             for request in (r for r in bookings if classes and r.starts_at.date() == day):
                 status = RESULTS.get(states.get(request.class_id), FAILED)
                 if status != request.status:
                     LOGGER.info("Request %s: %s -> %s", request.id, request.status, status)
-                    self.store.change_status(request, status, LOST if status == FAILED else "")
+                    reason = CHANGED if request.class_id in cancelled else LOST
+                    self.store.change_status(request, status, reason if status == FAILED else "")
 
     def _drop_changed(self, pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""

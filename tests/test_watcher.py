@@ -105,13 +105,32 @@ def test_rejected_password_is_remembered_until_it_works(store, aimharder):
     assert watcher.rejected == set()
 
 
+def test_a_password_changed_meanwhile_is_not_rejected(store, aimharder):
+    # Data
+    store.save_user(ANA, "vieja")
+    watcher = Watcher(store)
+
+    # Mock methods
+    def reject_old_password(username, _):
+        store.save_user(username, "nueva")
+        raise LoginError
+
+    aimharder.side_effect = reject_old_password
+
+    # Invoke method
+    watcher.refresh()
+
+    # Asserts
+    assert watcher.rejected == set()
+
+
 @pytest.mark.parametrize(
     ("before", "item", "after"),
     [
         ("booked", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("waitlisted", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("booked", box_class(WOD_ID, "19", WOD), ("failed", LOST)),
-        ("booked", box_class(WOD_ID, "19", WOD, cancelled_id=5, book_state=1), ("failed", LOST)),
+        ("booked", box_class(WOD_ID, "19", WOD, cancelled_id=5, book_state=1), ("failed", CHANGED)),
         ("booked", box_class(99, "19", "CORE"), ("failed", LOST)),
     ],
 )

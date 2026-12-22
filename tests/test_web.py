@@ -203,7 +203,7 @@ def test_pages_are_served_without_asking_aimharder(app, aimharder):
     aimharder.return_value.classes.assert_not_called()
 
 
-def test_first_sign_in_wakes_the_watcher_and_the_page_waits(app, store, watcher):
+def test_first_sign_in_wakes_the_watcher(app, store, watcher):
     # Data
     with store._transaction() as db:
         db.execute("DELETE FROM schedule")
@@ -213,8 +213,7 @@ def test_first_sign_in_wakes_the_watcher_and_the_page_waits(app, store, watcher)
 
     # Asserts
     assert watcher.wake.is_set()
-    assert "Cargando el horario" in page.text
-    assert 'http-equiv="refresh"' in page.text
+    assert "El horario tarda unos segundos en cargarse" in page.text
 
 
 def test_sign_in_does_not_wake_the_watcher_when_there_is_a_schedule(app, watcher):

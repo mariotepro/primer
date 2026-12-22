@@ -9,8 +9,6 @@
 </form>
 {% endmacro %}
 
-{% block head %}{% if not updated_at %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
-
 {% block content %}
 <header>
   <h1>Primer</h1>
@@ -65,7 +63,7 @@
     {% endif %}
   </li>
   {% else %}
-  <li>{{ "No quedan clases este día." if updated_at else "Cargando el horario de AimHarder…" }}</li>
+  <li>{% if updated_at %}No quedan clases este día.{% else %}El horario tarda unos segundos en cargarse. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a mirar</a>{% endif %}</li>
   {% endfor %}
 </ul>
 {% endblock %}
