@@ -133,7 +133,7 @@ def test_databases_of_the_first_version_are_updated(tmp_path):
     user = Store(path, key, ADMIN).user("ana")
 
     # Asserts
-    assert (user["password"], user["blocked"], user["last_seen"]) == ("cifrada", 0, None)
+    assert (user["password"], user["blocked"], user["last_seen"], user["name"]) == ("cifrada", 0, None, "")
 
 
 def test_requests_of_blocked_users_wait(store):

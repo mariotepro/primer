@@ -23,6 +23,7 @@ SIGN_IN = "/entrar"
 REQUESTS = "/reservas"
 PANEL = "/admin/"
 INFO = "/info"
+PROFILE = "/perfil"
 BLOCKED = "Tu cuenta está bloqueada"
 
 
@@ -379,27 +380,56 @@ def test_users_can_delete_their_account(app, store):
     ask(client)
 
     # Invoke method
-    info = client.get(INFO)
-    page = client.post("/cuenta/borrar", follow_redirects=True)
+    profile = client.get(PROFILE)
+    page = client.post("/perfil/borrar", follow_redirects=True)
 
     # Asserts
-    assert "Borrar mi cuenta y mis datos" in info.text
+    assert "Borrar mi cuenta y mis datos" in profile.text
     assert "Tu cuenta y tus datos se han borrado" in page.text
     assert store.user(ANA) is None
     assert store.user_requests(1, since=NOW) == []
 
 
-@pytest.mark.parametrize("username", [None, ADMIN])
-def test_info_is_public_and_only_offers_deletion_to_users(app, username):
+def test_the_admin_is_not_offered_to_delete_their_account(app, store):
     # Data
-    client = browser(app, username) if username else app.test_client()
+    client = browser(app, ADMIN)
+
+    # Invoke method
+    page = client.get(PROFILE)
+    client.post("/perfil/borrar")
+
+    # Asserts
+    assert "Borrar mi cuenta" not in page.text
+    assert store.user(ADMIN) is not None
+
+
+@pytest.mark.parametrize(("signed_in", "has_menu"), [(True, True), (False, False)])
+def test_info_is_public_and_shows_the_menu_to_users(app, signed_in, has_menu):
+    # Data
+    client = browser(app) if signed_in else app.test_client()
 
     # Invoke method
     page = client.get(INFO)
 
     # Asserts
     assert "Tu contraseña no se le enseña a nadie" in page.text
-    assert "Borrar mi cuenta" not in page.text
+    assert ("Cerrar sesión" in page.text) == has_menu
+
+
+@pytest.mark.parametrize(("typed", "shown"), [(" Ana ", "Ana"), ("A" * 50, "A" * 40), ("", "Sin nombre")])
+def test_users_can_change_their_name(app, store, typed, shown):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.post(PROFILE, data={"name": typed}, follow_redirects=True)
+    browser(app)
+    panel = browser(app, ADMIN).get(PANEL)
+
+    # Asserts
+    assert "Perfil guardado" in page.text
+    assert f"<strong>{shown}</strong>" in page.text
+    assert f"<h2>{store.user(ANA)['name'] or ANA}</h2>" in panel.text
 
 
 def test_the_filter_is_remembered_until_it_is_removed(app):
