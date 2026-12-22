@@ -11,7 +11,8 @@ Aplicación de reserva por adelantado de clases en Aimharder
 
    `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde o cambia, todos los usuarios tienen que volver a entrar.
 
-2. En Nginx Proxy Manager, crea un proxy host de `primer.mariote.pro` al puerto 8000 de clio, con certificado y **Force SSL**. Sin HTTPS no se puede entrar.
+2. En el Nginx Proxy Manager de clio, crea un proxy host de `primer.mariote.pro` al puerto 8001 de clio, sin certificado.
+3. En el del VPS, crea otro de `primer.mariote.pro` al Nginx Proxy Manager de clio por WireGuard, con certificado y **Force SSL**. Sin HTTPS no se puede entrar.
 
 Los datos quedan en el volumen `data`.
 

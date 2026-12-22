@@ -7,7 +7,7 @@ services:
       PRIMER_KEY: ${PRIMER_KEY:?}
       PRIMER_ADMIN: ${PRIMER_ADMIN:?}
     ports:
-      - "8000:8000"
+      - "8001:8000"
     volumes:
       - data:/data
 
