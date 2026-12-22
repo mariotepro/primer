@@ -14,7 +14,7 @@
     <header>
       <a class="brand" href="{{ url_for('site.schedule') }}"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="40" height="40">Primer</a>
       {% if g.user %}
-      <button class="avatar" popovertarget="menu" aria-label="Menú de perfil">{{ (g.user.name or g.user.username)[0] | upper }}</button>
+      <button class="avatar" popovertarget="menu"><span aria-hidden="true">{{ (g.user.name or g.user.username)[0] | upper }}</span><span class="visually-hidden">Menú de perfil</span></button>
       <nav id="menu" popover aria-label="Perfil">
         <p><strong>{{ g.user.name or "Sin nombre" }}</strong><small>{{ g.user.username }}</small></p>
         <a href="{{ url_for('site.profile') }}">Mi perfil</a>
