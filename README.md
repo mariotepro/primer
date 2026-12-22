@@ -1,22 +1,33 @@
 # primer
 Aplicación de reserva por adelantado de clases en Aimharder
 
-## Instalación
-1. Crea un fichero `.env` junto a `compose.yaml`. No lo subas al repositorio.
+## Despliegue en Portainer
+1. En **Stacks > Add stack**, pega `compose.yaml` y añade estas variables de entorno:
 
-   ```sh
-   echo "PRIMER_KEY=$(openssl rand -base64 32 | tr '+/' '-_')" > .env
-   echo "PRIMER_ADMIN=tu-correo-de-aimharder" >> .env
-   ```
+   | Variable | Valor |
+   |---|---|
+   | `PRIMER_KEY` | La salida de `openssl rand -base64 32 \| tr '+/' '-_'` |
+   | `PRIMER_ADMIN` | El correo de AimHarder de quien reserva siempre primero |
 
    `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde o cambia, todos los usuarios tienen que volver a entrar.
 
-2. Arranca el contenedor con `docker compose up -d --build`.
+2. En Nginx Proxy Manager, crea un proxy host de `primer.mariote.pro` al puerto 8000 de clio, con certificado y **Force SSL**. Sin HTTPS no se puede entrar.
 
-La web escucha en `127.0.0.1:8000` y necesita un proxy con HTTPS delante. Los datos quedan en el volumen `data`. Para ver qué hace, usa `docker compose logs -f`.
+Los datos quedan en el volumen `data`.
 
-## Pruebas
+## Publicar una versión
 ```sh
-pip install -r requirements-dev.txt
+docker login code.mariote.pro
+docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:1.1 .
+docker push code.mariote.pro/mariote/primer:1.1
+```
+
+Después cambia la etiqueta en `compose.yaml` y en el stack, y vuelve a desplegar.
+
+## Desarrollo
+```sh
+pip install --require-hashes -r requirements-dev.txt
 pytest --cov
 ```
+
+Las dependencias se cambian en los ficheros `.in` y se fijan con `uv pip compile --generate-hashes --python-version 3.13 --no-header requirements.in -o requirements.txt`, y lo mismo con `requirements-dev`.

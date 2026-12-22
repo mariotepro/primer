@@ -278,6 +278,7 @@ def test_gives_up_when_the_class_starts(store, box):
 def test_run_keeps_going_after_unexpected_errors(store, box):
     # Data
     ask(store, "ana")
+    service = Booker(store)
 
     # Mock methods
     stop = [None, KeyboardInterrupt]
@@ -287,7 +288,7 @@ def test_run_keeps_going_after_unexpected_errors(store, box):
         pytest.raises(KeyboardInterrupt),
     ):
         # Invoke method
-        Booker(store).run()
+        service.run()
 
     # Asserts
     book_class.assert_called_with(CLASS_ID, STARTS)

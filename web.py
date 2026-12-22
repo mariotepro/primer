@@ -10,6 +10,7 @@ import requests
 import waitress
 from cryptography.fernet import InvalidToken
 from flask import Blueprint, Flask, current_app, flash, g, redirect, render_template, request, session, url_for
+from flask_wtf import CSRFProtect
 from werkzeug.wrappers import Response
 
 from aimharder import AimHarder, LoginError, SessionExpired
@@ -36,14 +37,16 @@ def create_app(store: Store, secret_key: str) -> Flask:
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=secret_key,
-        # Strict stops other websites from sending forms on behalf of the user.
         SESSION_COOKIE_SAMESITE="Strict",
         SESSION_COOKIE_SECURE=True,
         PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+        # The form tokens last as long as the session, so a page left open keeps working.
+        WTF_CSRF_TIME_LIMIT=None,
         STORE=store,
         # AimHarder sessions by user id, to avoid signing in on every page.
         CLIENTS={},
     )
+    CSRFProtect(app)
     app.register_blueprint(site)
     return app
 

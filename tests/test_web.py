@@ -52,7 +52,9 @@ def aimharder():
 @pytest.fixture
 def app(store, aimharder):
     """Website on an empty database."""
-    return create_app(store, "clave")
+    website = create_app(store, "clave")
+    website.config["WTF_CSRF_ENABLED"] = False
+    return website
 
 
 def browser(app, username=ANA):
@@ -95,6 +97,19 @@ def test_wrong_password_does_not_create_the_user(app, store, aimharder):
     assert answer.status_code == 401
     assert "Usuario o contraseña incorrectos" in answer.text
     assert store.user(1) is None
+
+
+def test_forms_without_token_are_rejected(app, store):
+    # Data
+    client = browser(app)
+    app.config["WTF_CSRF_ENABLED"] = True
+
+    # Invoke method
+    answer = client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID})
+
+    # Asserts
+    assert answer.status_code == 400
+    assert store.user_requests(1, since=NOW) == []
 
 
 def test_sign_out(app):

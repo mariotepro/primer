@@ -3,6 +3,7 @@
 
 {% macro remove(item) %}
 <form method="post" action="{{ url_for('site.remove_request', request_id=item.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="day" value="{{ day }}">
   <button class="secondary" aria-label="Quitar {{ item.class_name }} del {{ item.starts_at.strftime('%d/%m a las %H:%M') }}">Quitar</button>
 </form>
@@ -11,7 +12,7 @@
 {% block content %}
 <header>
   <h1>Primer</h1>
-  <form method="post" action="{{ url_for('site.sign_out') }}"><button class="secondary">Salir</button></form>
+  <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Salir</button></form>
 </header>
 
 {% if asked %}
@@ -54,6 +55,7 @@
     {% elif mine and mine.status == "pending" %}{{ remove(mine) }}
     {% else %}
     <form method="post" action="{{ url_for('site.add_request') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="day" value="{{ day }}">
       <button name="class_id" value="{{ item.id }}" aria-label="Reservar {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">Reservar</button>
     </form>

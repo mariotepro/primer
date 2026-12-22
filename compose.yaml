@@ -1,14 +1,13 @@
 services:
   primer:
-    build: .
+    image: code.mariote.pro/mariote/primer:1.0
     init: true  # So that it stops at once
     restart: unless-stopped
     environment:
       PRIMER_KEY: ${PRIMER_KEY:?}
       PRIMER_ADMIN: ${PRIMER_ADMIN:?}
     ports:
-      # Only reachable from the server itself: the HTTPS proxy goes in front.
-      - "127.0.0.1:8000:8000"
+      - "8000:8000"
     volumes:
       - data:/data
 

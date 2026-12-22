@@ -66,7 +66,7 @@ class Booker:
         try:
             due = {(r.class_id, r.starts_at) for r in self._due()}
         except sqlite3.Error as error:
-            LOGGER.error("Could not read the requests: %s", error)
+            LOGGER.warning("Could not read the requests: %s", error)
             LOGGER.debug(STACK_TRACE, exc_info=True)
             return
         for key in due:
@@ -79,7 +79,7 @@ class Booker:
         try:
             self.book_class(class_id, starts_at)
         except Exception as error:
-            LOGGER.error("Could not book class %s at %s: %s", class_id, starts_at, error)
+            LOGGER.warning("Could not book class %s at %s: %s", class_id, starts_at, error)
             LOGGER.debug(STACK_TRACE, exc_info=True)
 
     def book_class(self, class_id: int, starts_at: datetime) -> None:
