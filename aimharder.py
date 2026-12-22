@@ -47,6 +47,11 @@ class AimHarder:
             raise LoginError("Usuario o contraseña incorrectos")
         response.raise_for_status()
 
+        try:
+            token = response.json()["data"]["auth"]["refreshToken"]
+        except (KeyError, TypeError):
+            raise ConnectionError("AimHarder ha cambiado la respuesta del acceso") from None
+
         # Este segundo paso es el que deja la sesión en las cookies. La URL lleva el
         # token, así que los errores se sustituyen por uno que no la muestre.
         try:
@@ -54,7 +59,7 @@ class AimHarder:
                 f"{LOGIN_URL}/setrefresh",
                 params={
                     "redirect": f"{BOX_URL}/schedule",
-                    "token": response.json()["data"]["auth"]["refreshToken"],
+                    "token": token,
                     "fingerprint": fingerprint,
                 },
                 timeout=TIMEOUT,
