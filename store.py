@@ -31,7 +31,7 @@ CREATE TABLE IF NOT EXISTS requests (
 class Request:
     id: int
     username: str
-    password: str
+    encrypted_password: bytes
     class_id: int
     starts_at: datetime
 
@@ -60,12 +60,13 @@ class Store:
         """starts_at es la hora local del box, sin zona horaria."""
         with closing(self._connect()) as db, db:
             db.execute(
-                "INSERT INTO requests (user_id, class_id, starts_at) VALUES (?, ?, ?)",
+                "INSERT INTO requests (user_id, class_id, starts_at) VALUES (?, ?, ?) "
+                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '' WHERE status = 'failed'",
                 (user_id, class_id, starts_at.isoformat()),
             )
 
     def pending(self, until: datetime) -> list[Request]:
-        """Reservas pendientes de clases que empiezan antes de until: primero el admin y luego por orden de petición."""
+        """Pendientes de clases que empiezan hasta until: primero el admin y luego por orden de petición."""
         with closing(self._connect()) as db:
             rows = db.execute(
                 "SELECT r.id, u.username, u.password, r.class_id, r.starts_at "
@@ -75,9 +76,12 @@ class Store:
                 (PENDING, until.isoformat(), self.admin),
             ).fetchall()
         return [
-            Request(id_, username, self.fernet.decrypt(password).decode(), class_id, datetime.fromisoformat(starts_at))
+            Request(id_, username, password, class_id, datetime.fromisoformat(starts_at))
             for id_, username, password, class_id, starts_at in rows
         ]
+
+    def decrypt(self, encrypted_password: bytes) -> str:
+        return self.fernet.decrypt(encrypted_password).decode()
 
     def finish(self, request_id: int, status: str, detail: str = "") -> None:
         with closing(self._connect()) as db, db:

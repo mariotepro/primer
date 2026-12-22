@@ -1,6 +1,7 @@
 """Hace cada reserva pendiente en cuanto AimHarder abre la clase."""
 
 import logging
+import sqlite3
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -8,6 +9,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
+from cryptography.fernet import InvalidToken
 
 import aimharder
 from aimharder import AimHarder, LoginError, SessionExpired
@@ -18,7 +20,9 @@ OPENS_BEFORE = timedelta(days=3)
 # Margen para tener la sesión iniciada cuando se abra la clase.
 PREPARE_BEFORE = timedelta(minutes=1)
 RETRY_SECONDS = 2
+# Tras estos errores seguidos, una petición deja pasar a las demás y se repite más despacio.
 MAX_ERRORS = 5
+SLOW_RETRY_SECONDS = 30
 
 BOOKED = "booked"
 WAITLISTED = "waitlisted"
@@ -59,9 +63,12 @@ class Booker:
         running = {}
         with ThreadPoolExecutor(max_workers=8) as pool:
             while True:
-                for key in {(r.class_id, r.starts_at) for r in self._due()}:
-                    if key not in running or running[key].done():
-                        running[key] = pool.submit(self._book_class_safely, *key)
+                try:
+                    for key in {(r.class_id, r.starts_at) for r in self._due()}:
+                        if key not in running or running[key].done():
+                            running[key] = pool.submit(self._book_class_safely, *key)
+                except sqlite3.Error:
+                    log.exception("No se han podido leer las peticiones")
                 self.sleep(1)
 
     def book_class(self, class_id: int, starts_at: datetime) -> None:
@@ -79,8 +86,10 @@ class Booker:
                     self._prepare(request, sessions)
                 self.sleep(min(1, opens_in))
                 continue
-            if not self._attempt(waiting[0], sessions, errors):
-                self.sleep(RETRY_SECONDS)
+            stuck = [r for r in waiting if errors.get(r.id, 0) >= MAX_ERRORS]
+            request = next((r for r in waiting if r not in stuck), waiting[0])
+            if not self._attempt(request, sessions, errors):
+                self.sleep(SLOW_RETRY_SECONDS if len(stuck) == len(waiting) else RETRY_SECONDS)
 
     def _due(self) -> list[Request]:
         return self.store.pending(self.now() + OPENS_BEFORE + PREPARE_BEFORE)
@@ -92,11 +101,18 @@ class Booker:
             # run() lo vuelve a intentar en la siguiente vuelta.
             log.exception("Error al reservar la clase %s de %s", class_id, starts_at)
 
+    def _login(self, request: Request) -> AimHarder:
+        try:
+            password = self.store.decrypt(request.encrypted_password)
+        except InvalidToken:
+            raise LoginError("La clave de cifrado ha cambiado: vuelve a registrarte") from None
+        return self.login(request.username, password)
+
     def _prepare(self, request: Request, sessions: dict[str, AimHarder]) -> None:
         if request.username in sessions:
             return
         try:
-            sessions[request.username] = self.login(request.username, request.password)
+            sessions[request.username] = self._login(request)
         except LoginError as error:
             self.store.finish(request.id, FAILED, str(error))
         except (requests.RequestException, ConnectionError):
@@ -106,7 +122,7 @@ class Booker:
         """Intenta reservar y devuelve False si hay que esperar y repetir."""
         try:
             if request.username not in sessions:
-                sessions[request.username] = self.login(request.username, request.password)
+                sessions[request.username] = self._login(request)
             client = sessions[request.username]
             # Tras un error no se sabe si la reserva llegó a hacerse: se mira antes de repetirla.
             state = _current_state(client, request) if request.id in errors else None
@@ -118,10 +134,7 @@ class Booker:
             sessions.pop(request.username, None)
             errors[request.id] = errors.get(request.id, 0) + 1
             log.warning("Error %s en la petición %s: %s", errors[request.id], request.id, type(error).__name__)
-            if errors[request.id] < MAX_ERRORS:
-                return False
-            self.store.finish(request.id, FAILED, "AimHarder no responde")
-            return True
+            return False
 
         code = answer.get("bookState")
         if code == aimharder.TOO_EARLY:

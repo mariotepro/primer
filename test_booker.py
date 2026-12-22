@@ -118,7 +118,8 @@ def test_one_users_errors_do_not_block_the_rest(store):
     box = FakeBox()
     box.failures = [(requests.ConnectionError(), False)] * 5
     book(store, box)
-    assert results(store) == {"admin@box.es": "failed", "ana": "booked"}
+    assert [user for user, _ in box.calls] == ["admin@box.es"] * 5 + ["ana", "admin@box.es"]
+    assert results(store) == {"admin@box.es": "booked", "ana": "booked"}
 
 
 def test_wrong_password_and_full_class_fail(store, monkeypatch):
@@ -127,6 +128,14 @@ def test_wrong_password_and_full_class_fail(store, monkeypatch):
     monkeypatch.setattr(FakeClient, "book", lambda *_: {"bookState": FULL})
     book(store, FakeBox())
     assert results(store) == {"ana": "failed", "luis": "failed"}
+
+
+def test_failed_request_can_be_asked_again(store):
+    ask(store, "ana", password="mala")
+    book(store, FakeBox())
+    ask(store, "ana")
+    book(store, FakeBox())
+    assert results(store) == {"ana": "booked"}
 
 
 def test_gives_up_when_the_class_starts(store):
