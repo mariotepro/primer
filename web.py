@@ -3,12 +3,25 @@
 import hashlib
 import logging
 import os
+import zlib
 from datetime import date, datetime, timedelta
 from threading import Thread
 
 import requests
 import waitress
-from flask import Blueprint, Flask, current_app, flash, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    Flask,
+    abort,
+    current_app,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_wtf import CSRFProtect
 from werkzeug.wrappers import Response
 
@@ -19,16 +32,35 @@ from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 PORT = 8000
+# Color of each class type, as a hue in degrees, chosen so that the current types of the box do not look alike.
+HUES = {
+    "HALTEROFILIA": 0,
+    "FITBOXING": 25,
+    "CORE": 50,
+    "OPEN LLAVE": 85,
+    "OPEN": 140,
+    "ENDURANCE": 175,
+    "WOD": 210,
+    "HYBRID": 270,
+    "OPEN FITBOX": 320,
+}
 
-USER_ID = "user_id"
+USERNAME = "username"
+CLASS_TYPES = "class_types"
 SCHEDULE = "site.schedule"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
+PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
+USERS = "site.panel.users"
+
+BLOCKED = "Tu cuenta está bloqueada. Habla con el administrador."
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
 
 site = Blueprint("site", __name__)
+# It is nested in the site, so the checks of require_user also apply to it.
+panel = Blueprint("panel", __name__, url_prefix="/admin")
 
 
 def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
@@ -36,9 +68,11 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=secret_key,
-        SESSION_COOKIE_SAMESITE="Strict",
+        # With Strict, following a link from another website looked like a visitor and closed the session.
+        # Changes are still safe: they are only made by POST and with a form token.
+        SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=True,
-        PERMANENT_SESSION_LIFETIME=timedelta(days=30),
+        PERMANENT_SESSION_LIFETIME=timedelta(days=365),
         # The form tokens last as long as the session, so a page left open keeps working.
         WTF_CSRF_TIME_LIMIT=None,
         STORE=store,
@@ -55,17 +89,36 @@ def weekday(moment: date) -> str:
     return WEEKDAYS[moment.weekday()]
 
 
+@site.app_template_filter("hue")
+def hue(class_type: str) -> int:
+    """Return the color of a class type. An unknown one gets a color from its name, so it is always the same."""
+    return HUES.get(class_type, zlib.crc32(class_type.encode()) % 360)
+
+
 @site.before_request
 def require_user() -> Response | None:
-    """Send to the sign-in page who has not signed in or has a stored password that no longer works."""
-    if request.endpoint in (SIGN_IN, "site.submit_sign_in"):
+    """Send to the sign-in page who has not signed in, is blocked or has a stored password that no longer works."""
+    if request.endpoint in PUBLIC:
         return None
-    user_id = session.get(USER_ID)
-    if user_id in current_app.config["WATCHER"].rejected:
-        session.clear()
-        flash("Tu contraseña guardada ya no sirve. Vuelve a entrar.")
-        return redirect(url_for(SIGN_IN))
-    return None if current_app.config["STORE"].user(user_id) else redirect(url_for(SIGN_IN))
+    store = current_app.config["STORE"]
+    user = store.user(session.get(USERNAME, ""))
+    if user and not user["blocked"] and user["id"] not in current_app.config["WATCHER"].rejected:
+        store.record_visit(user["id"], box_now())
+        g.user = user
+        g.is_admin = user["username"] == store.admin
+        return None
+    session.clear()
+    if user:
+        flash(BLOCKED if user["blocked"] else "Tu contraseña guardada ya no sirve. Vuelve a entrar.")
+    return redirect(url_for(SIGN_IN))
+
+
+@panel.before_request
+def require_admin() -> None:
+    """Keep the other users out of the admin panel."""
+    if not g.is_admin:
+        LOGGER.warning("User %s tried to open the admin panel", g.user["id"])
+        abort(requests.codes.forbidden)
 
 
 @site.errorhandler(requests.RequestException)
@@ -78,9 +131,17 @@ def aimharder_down(error: Exception) -> tuple[str, int]:
 
 
 @site.get("/entrar")
-def sign_in() -> str:
-    """Show the sign-in form."""
-    return render_template(SIGN_IN_PAGE)
+def sign_in() -> str | Response:
+    """Show the sign-in form, or the schedule to who is already signed in."""
+    return redirect(url_for(SCHEDULE)) if USERNAME in session else render_template(SIGN_IN_PAGE)
+
+
+@site.get("/info")
+def info() -> str:
+    """Explain what the app does and which data it stores."""
+    # The admin's account cannot be deleted, so the button is not offered.
+    can_delete = session.get(USERNAME, current_app.config["STORE"].admin) != current_app.config["STORE"].admin
+    return render_template("info.html", can_delete=can_delete)
 
 
 @site.post("/entrar")
@@ -95,13 +156,18 @@ def submit_sign_in() -> Response | tuple[str, int]:
         flash(str(error))
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.unauthorized
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
+    user = store.user(username)
+    if user and user["blocked"]:
+        LOGGER.warning("User %s is blocked and tried to sign in", user["id"])
+        flash(BLOCKED)
+        return render_template(SIGN_IN_PAGE, username=username), requests.codes.forbidden
     user_id = store.save_user(username, password)
     watcher.rejected.discard(user_id)
     if store.schedule(box_now().date()) is None:
         # The first user does not have to wait for the next turn.
         watcher.wake.set()
     session.permanent = True
-    session[USER_ID] = user_id
+    session[USERNAME] = username.strip().lower()
     return redirect(url_for(SCHEDULE))
 
 
@@ -112,6 +178,15 @@ def sign_out() -> Response:
     return redirect(url_for(SIGN_IN))
 
 
+@site.post("/cuenta/borrar")
+def delete_account() -> Response:
+    """Delete the user's own account, with their stored password and requests."""
+    current_app.config["STORE"].delete_user(g.user["id"])
+    session.clear()
+    flash("Tu cuenta y tus datos se han borrado.")
+    return redirect(url_for(SIGN_IN))
+
+
 @site.get("/")
 def schedule() -> str:
     """Show the user's requests and the classes of the chosen day."""
@@ -119,18 +194,30 @@ def schedule() -> str:
     days = [now.date() + timedelta(days=n) for n in range(DAYS_AHEAD)]
     day = next((d for d in days if d.isoformat() == request.args.get("dia")), days[0])
     classes, updated_at = upcoming_classes(day)
-    asked = current_app.config["STORE"].user_requests(session[USER_ID], since=now)
+    class_types = sorted({c["className"] for d in days for c in upcoming_classes(d)[0]})
+    # A chosen type that is no longer in the schedule could not be unselected, so it is ignored.
+    chosen_types = set(class_types) & set(session.get(CLASS_TYPES, []))
+    asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
     return render_template(
         "schedule.html",
         days=days,
         day=day,
-        classes=classes,
+        classes=[c for c in classes if not chosen_types or c["className"] in chosen_types],
+        class_types=class_types,
+        chosen_types=chosen_types,
         updated_at=updated_at,
         asked=asked,
         asked_by_class={(r["class_id"], r["starts_at"]): r for r in asked},
         opens_before=OPENS_BEFORE,
         now=now,
     )
+
+
+@site.post("/filtro")
+def filter_class_types() -> Response:
+    """Show only the chosen types, or all if there are none. They are remembered with the session."""
+    session[CLASS_TYPES] = request.form.getlist("class_type")
+    return redirect(url_for(SCHEDULE, dia=request.form["day"]))
 
 
 @site.post("/reservas")
@@ -141,7 +228,7 @@ def add_request() -> Response:
     classes, _ = upcoming_classes(day)
     chosen = next((c for c in classes if c["id"] == class_id), None)
     if chosen:
-        current_app.config["STORE"].add_request(session[USER_ID], class_id, chosen["className"], chosen["starts_at"])
+        current_app.config["STORE"].add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
     else:
         flash("Esa clase ya no está disponible.")
     return redirect(url_for(SCHEDULE, dia=day))
@@ -150,8 +237,54 @@ def add_request() -> Response:
 @site.post("/reservas/<int:request_id>/quitar")
 def remove_request(request_id: int) -> Response:
     """Drop a request that has not been booked yet."""
-    current_app.config["STORE"].remove_pending(session[USER_ID], request_id)
+    current_app.config["STORE"].remove_pending(g.user["id"], request_id)
     return redirect(url_for(SCHEDULE, dia=request.form["day"]))
+
+
+@panel.get("/")
+def users() -> str:
+    """Show every user with their last visit and the classes they have asked for."""
+    store, now = current_app.config["STORE"], box_now()
+    people = [
+        {
+            **user,
+            "last_seen": user["last_seen"] and datetime.fromisoformat(user["last_seen"]),
+            "asked": store.user_requests(user["id"], since=now),
+        }
+        for user in store.users()
+    ]
+    return render_template(
+        "users.html",
+        people=people,
+        admin=store.admin,
+        rejected=current_app.config["WATCHER"].rejected,
+        opens_before=OPENS_BEFORE,
+        now=now,
+    )
+
+
+@panel.post("/usuarios/<int:user_id>/bloquear")
+def block_user(user_id: int) -> Response:
+    """Keep a user out and stop booking for them."""
+    current_app.config["STORE"].set_blocked(user_id, True)
+    return redirect(url_for(USERS))
+
+
+@panel.post("/usuarios/<int:user_id>/desbloquear")
+def unblock_user(user_id: int) -> Response:
+    """Let a blocked user in again."""
+    current_app.config["STORE"].set_blocked(user_id, False)
+    return redirect(url_for(USERS))
+
+
+@panel.post("/usuarios/<int:user_id>/borrar")
+def delete_user(user_id: int) -> Response:
+    """Delete a user with their stored password and requests."""
+    current_app.config["STORE"].delete_user(user_id)
+    return redirect(url_for(USERS))
+
+
+site.register_blueprint(panel)
 
 
 def upcoming_classes(day: date) -> tuple[list[dict], datetime | None]:

@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "request.html" import description with context %}
+
+{% block content %}
+<header>
+  <h1>Usuarios</h1>
+  <a href="{{ url_for('site.schedule') }}">Volver al horario</a>
+</header>
+
+{% for person in people %}
+<section class="user">
+  <h2>{{ person.username }}</h2>
+  <p class="muted">
+    {{ "Administrador" if person.username == admin else "Usuario" }} ·
+    {% if person.last_seen %}Última visita el {{ person.last_seen.strftime("%d/%m/%Y a las %H:%M") }}{% else %}Sin visitas registradas{% endif %}
+  </p>
+  {% if person.blocked %}<p class="status failed">Bloqueado: no puede entrar y sus clases no se reservan</p>
+  {% elif person.id in rejected %}<p class="status waitlisted">Su contraseña de AimHarder ya no sirve: tiene que volver a entrar</p>{% endif %}
+
+  {% if person.asked %}
+  <ul class="list">{% for item in person.asked %}<li class="colored" style="--hue: {{ item.class_name | hue }}">{{ description(item) }}</li>{% endfor %}</ul>
+  {% else %}<p>No tiene clases pedidas.</p>{% endif %}
+
+  {% if person.username != admin %}
+  <div class="actions">
+    <form method="post" action="{{ url_for('site.panel.unblock_user' if person.blocked else 'site.panel.block_user', user_id=person.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if person.blocked %}<button class="secondary" aria-label="Desbloquear a {{ person.username }}">Desbloquear</button>
+      {% else %}<button class="secondary" aria-label="Bloquear a {{ person.username }}">Bloquear</button>{% endif %}
+    </form>
+    <details>
+      <summary aria-label="Borrar a {{ person.username }}">Borrar</summary>
+      <form method="post" action="{{ url_for('site.panel.delete_user', user_id=person.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <p>Se borran su contraseña y sus peticiones. Las plazas que ya tiene en AimHarder no se cancelan, y puede volver a registrarse.</p>
+        <button class="danger">Borrar definitivamente</button>
+      </form>
+    </details>
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+{% endblock %}

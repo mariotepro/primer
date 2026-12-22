@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<header>
+  <h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="40" height="40">Primer</h1>
+  <a href="{{ url_for('site.schedule') }}">Volver</a>
+</header>
+
+<p>Eliges tus clases y Primer las reserva en AimHarder en cuanto se abren, tres días antes. No es una aplicación oficial de AimHarder ni del box, y no puede garantizar que consigas plaza.</p>
+
+<section class="password">
+  <h2>🔒 Tu contraseña no se le enseña a nadie. Nunca.</h2>
+  <p>Se guarda cifrada. No aparece en ninguna pantalla, tampoco en la del administrador. Solo la usa el programa para entrar en AimHarder y reservar por ti.</p>
+</section>
+
+<h2>Qué datos guardamos</h2>
+<p>Solo lo necesario para reservar por ti:</p>
+<ul>
+  <li>Tu correo de AimHarder, para saber quién eres.</li>
+  <li>Tu contraseña de AimHarder, cifrada, para entrar en tu cuenta y reservar.</li>
+  <li>Las clases que has pedido y si se han reservado.</li>
+  <li>La fecha de tu última visita.</li>
+</ul>
+
+<h2>Quién los ve</h2>
+<p>Tus datos están en el servidor de Primer y solo se envían a AimHarder, para entrar y reservar. No hay publicidad ni seguimiento. El administrador de Primer ve tu correo, tu última visita y tus clases. Tu contraseña no.</p>
+
+<h2>Cómo borrarlos</h2>
+<p>Al borrar tu cuenta se eliminan tu correo, tu contraseña y tus peticiones, y Primer deja de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
+{% if can_delete %}
+<details class="actions">
+  <summary>Borrar mi cuenta y mis datos</summary>
+  <form method="post" action="{{ url_for('site.delete_account') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="danger">Borrar definitivamente</button>
+  </form>
+</details>
+{% else %}<p>Para borrarla, entra con tu cuenta y vuelve a esta página. Si no puedes entrar, pídeselo al administrador.</p>{% endif %}
+
+<h2>Cookies</h2>
+<p>Una sola, para recordar tu sesión en este dispositivo. Desaparece si pasas un año sin entrar o si pulsas Salir.</p>
+{% endblock %}

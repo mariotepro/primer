@@ -124,6 +124,37 @@ def test_a_password_changed_meanwhile_is_not_rejected(store, aimharder):
     assert watcher.rejected == set()
 
 
+def test_a_user_deleted_meanwhile_is_not_rejected(store, aimharder):
+    # Data
+    user_id = store.save_user(ANA, "buena")
+    watcher = Watcher(store)
+
+    # Mock methods
+    def delete_user(*_):
+        store.delete_user(user_id)
+        raise LoginError
+
+    aimharder.side_effect = delete_user
+
+    # Invoke method
+    watcher.refresh()
+
+    # Asserts
+    assert watcher.rejected == set()
+
+
+def test_blocked_users_are_not_signed_in(store, aimharder):
+    # Data
+    user_id = ask(store, status="booked")
+    store.set_blocked(user_id, True)
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    aimharder.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("before", "item", "after"),
     [

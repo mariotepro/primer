@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% set labels = {"pending": "Pendiente", "booked": "Reservada", "waitlisted": "En lista de espera", "failed": "No reservada"} %}
+{% from "request.html" import description with context %}
 
 {% macro remove(item) %}
 <form method="post" action="{{ url_for('site.remove_request', request_id=item.id) }}">
@@ -11,7 +11,8 @@
 
 {% block content %}
 <header>
-  <h1>Primer</h1>
+  <h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="40" height="40">Primer</h1>
+  {% if g.is_admin %}<a href="{{ url_for('site.panel.users') }}">Usuarios</a>{% endif %}
   <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Salir</button></form>
 </header>
 
@@ -19,14 +20,8 @@
 <h2>Mis clases</h2>
 <ul class="list">
   {% for item in asked %}
-  <li>
-    <div>
-      <strong>{{ item.starts_at | weekday }} {{ item.starts_at.strftime("%d/%m · %H:%M") }} · {{ item.class_name }}</strong>
-      <span class="status {{ item.status }}">{{ labels[item.status] }}</span>
-      {% if item.status == "pending" and item.starts_at - opens_before > now %}
-      <small>Se reserva el {{ (item.starts_at - opens_before) | weekday }} {{ (item.starts_at - opens_before).strftime("%d/%m a las %H:%M") }}</small>
-      {% elif item.detail %}<small>{{ item.detail }}</small>{% endif %}
-    </div>
+  <li class="colored" style="--hue: {{ item.class_name | hue }}">
+    {{ description(item) }}
     {% if item.status == "pending" %}{{ remove(item) }}{% endif %}
   </li>
   {% endfor %}
@@ -41,15 +36,36 @@
   </a>
   {% endfor %}
 </nav>
+<script>
+  // Bring the chosen day into view, as the bar always starts at today.
+  const chosenDay = document.querySelector(".days [aria-current]");
+  chosenDay.parentElement.scrollLeft = chosenDay.offsetLeft - (chosenDay.parentElement.clientWidth - chosenDay.offsetWidth) / 2;
+</script>
+
+{% if class_types %}
+<details class="filter">
+  <summary>Filtrar: {{ chosen_types | sort | join(", ") or "todas las clases" }}</summary>
+  <form method="post" action="{{ url_for('site.filter_class_types') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="day" value="{{ day }}">
+    {% for type in class_types %}
+    <label style="--hue: {{ type | hue }}"><input type="checkbox" name="class_type" value="{{ type }}" {% if type in chosen_types %}checked{% endif %}>{{ type }}</label>
+    {% endfor %}
+    <small>Si no marcas ninguna, se ven todas.</small>
+    <button>Aplicar</button>
+  </form>
+</details>
+{% endif %}
 {% if updated_at %}<p class="muted">Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
 <ul class="list">
   {% for item in classes %}
   {% set mine = asked_by_class.get((item.id, item.starts_at)) %}
-  <li>
+  <li class="colored" style="--hue: {{ item.className | hue }}">
     <div>
-      <strong>{{ item.time }} · {{ item.className }}</strong>
-      <small>{{ item.boxName.split(" / ")[-1] }} · {{ item.ocupation }}/{{ item.limit }} plazas</small>
+      {{ item.time }}
+      <strong>{{ item.className }}</strong>
+      <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} plazas</small>
     </div>
     {% if mine and mine.status == "booked" %}<span class="status booked">Reservada</span>
     {% elif mine and mine.status == "waitlisted" %}<span class="status waitlisted">En lista de espera</span>
@@ -63,7 +79,8 @@
     {% endif %}
   </li>
   {% else %}
-  <li>{% if updated_at %}No quedan clases este día.{% else %}El horario tarda unos segundos en cargarse. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a mirar</a>{% endif %}</li>
+  <li>{% if updated_at %}No quedan clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario tarda unos segundos en cargarse. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a mirar</a>{% endif %}</li>
   {% endfor %}
 </ul>
+<p class="muted"><a href="{{ url_for('site.info') }}">Info y datos que guardamos</a></p>
 {% endblock %}

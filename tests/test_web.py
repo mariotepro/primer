@@ -2,7 +2,7 @@
 
 import logging
 import runpy
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -11,7 +11,7 @@ import requests
 from aimharder import LoginError
 from conftest import ADMIN, box_class
 from watcher import Watcher
-from web import create_app
+from web import create_app, hue
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -21,6 +21,9 @@ OPEN_ID, WOD_ID, CANCELLED_ID = 1, 2, 3
 HOME = "/"
 SIGN_IN = "/entrar"
 REQUESTS = "/reservas"
+PANEL = "/admin/"
+INFO = "/info"
+BLOCKED = "Tu cuenta está bloqueada"
 
 
 @pytest.fixture
@@ -90,7 +93,7 @@ def test_wrong_password_does_not_create_the_user(app, store, aimharder):
     # Asserts
     assert answer.status_code == 401
     assert "Usuario o contraseña incorrectos" in answer.text
-    assert store.user(1) is None
+    assert store.user(ANA) is None
 
 
 def test_forms_without_token_are_rejected(app, store):
@@ -249,6 +252,197 @@ def test_explains_that_aimharder_is_down(app, aimharder, error):
     # Asserts
     assert page.status_code == 502
     assert "AimHarder no responde" in page.text
+
+
+def test_the_session_is_remembered_for_a_year_and_survives_links_from_other_websites(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.get(HOME)
+
+    # Asserts
+    assert page.status_code == 200
+    assert app.permanent_session_lifetime == timedelta(days=365)
+    assert "SameSite=Lax" in page.headers["Set-Cookie"]
+    assert "Expires=" in page.headers["Set-Cookie"]
+
+
+def test_who_is_signed_in_does_not_see_the_form_again(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    answer = client.get(SIGN_IN)
+
+    # Asserts
+    assert answer.location == HOME
+
+
+def test_the_password_is_not_logged(app, aimharder, caplog):
+    # Data
+    caplog.set_level(logging.DEBUG)
+
+    # Mock methods
+    aimharder.side_effect = LoginError("Usuario o contraseña incorrectos")
+
+    # Invoke method
+    app.test_client().post(SIGN_IN, data={"username": ANA, "password": "secretisima"})
+
+    # Asserts
+    assert "Sign-in rejected" in caplog.text
+    assert "secretisima" not in caplog.text
+
+
+def test_users_cannot_use_the_admin_panel(app, store):
+    # Data
+    luis = browser(app, "luis@box.es")
+    client = browser(app)
+
+    # Invoke method
+    page = client.get(HOME)
+    answers = [client.get(PANEL)] + [
+        client.post(f"/admin/usuarios/1/{action}") for action in ("bloquear", "desbloquear", "borrar")
+    ]
+
+    # Asserts
+    assert PANEL not in page.text
+    assert [a.status_code for a in answers] == [403] * 4
+    assert luis.get(HOME).status_code == 200
+
+
+def test_visitors_cannot_open_the_admin_panel(app):
+    # Invoke method
+    answer = app.test_client().get(PANEL)
+
+    # Asserts
+    assert answer.location == SIGN_IN
+
+
+def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
+    # Data
+    ask(browser(app))
+    store.save_user("nuevo@box.es", "buena")
+    watcher.rejected.add(2)
+    admin = browser(app, ADMIN)
+
+    # Invoke method
+    home = admin.get(HOME)
+    page = admin.get(PANEL)
+
+    # Asserts
+    assert PANEL in home.text
+    assert ANA in page.text
+    assert "lunes 11/01 · 19:00" in page.text
+    assert "Última visita el 04/01/2027 a las 12:00" in page.text
+    assert "Sin visitas registradas" in page.text
+    assert "Su contraseña de AimHarder ya no sirve" in page.text
+    assert "buena" not in page.text
+    assert "/admin/usuarios/3/borrar" not in page.text
+
+
+def test_blocked_users_are_out_until_unblocked(app):
+    # Data
+    ana, admin = browser(app), browser(app, ADMIN)
+
+    # Invoke method
+    panel = admin.post("/admin/usuarios/1/bloquear", follow_redirects=True)
+    open_page = ana.get(HOME, follow_redirects=True)
+    new_sign_in = ana.post(SIGN_IN, data={"username": ANA, "password": "buena"})
+    admin.post("/admin/usuarios/1/desbloquear")
+    after = browser(app).get(HOME)
+
+    # Asserts
+    assert "Bloqueado" in panel.text
+    assert BLOCKED in open_page.text
+    assert (new_sign_in.status_code, BLOCKED in new_sign_in.text) == (403, True)
+    assert after.status_code == 200
+
+
+def test_the_session_of_a_deleted_user_is_not_valid_for_who_gets_their_id(app, store):
+    # Data
+    admin, ana = browser(app, ADMIN), browser(app)
+
+    # Invoke method
+    admin.post("/admin/usuarios/2/borrar")
+    luis_id = store.save_user("luis@box.es", "buena")
+    answer = ana.get(HOME)
+
+    # Asserts
+    assert luis_id == 2
+    assert answer.location == SIGN_IN
+
+
+def test_users_can_delete_their_account(app, store):
+    # Data
+    client = browser(app)
+    ask(client)
+
+    # Invoke method
+    info = client.get(INFO)
+    page = client.post("/cuenta/borrar", follow_redirects=True)
+
+    # Asserts
+    assert "Borrar mi cuenta y mis datos" in info.text
+    assert "Tu cuenta y tus datos se han borrado" in page.text
+    assert store.user(ANA) is None
+    assert store.user_requests(1, since=NOW) == []
+
+
+@pytest.mark.parametrize("username", [None, ADMIN])
+def test_info_is_public_and_only_offers_deletion_to_users(app, username):
+    # Data
+    client = browser(app, username) if username else app.test_client()
+
+    # Invoke method
+    page = client.get(INFO)
+
+    # Asserts
+    assert "Tu contraseña no se le enseña a nadie" in page.text
+    assert "Borrar mi cuenta" not in page.text
+
+
+def test_the_filter_is_remembered_until_it_is_removed(app):
+    # Data
+    client = browser(app)
+
+    def offered(*class_types):
+        """Send the filter and return whether OPEN and WOD are offered."""
+        page = client.post("/filtro", data={"day": MONDAY, "class_type": list(class_types)}, follow_redirects=True)
+        return "Reservar OPEN" in page.text, "Reservar WOD" in page.text
+
+    # Invoke method
+    only_wod = offered("WOD")
+    next_visit = client.get(HOME, query_string={"dia": MONDAY})
+    both = offered("OPEN", "WOD")
+    everything = offered()
+
+    # Asserts
+    assert only_wod == (False, True)
+    assert "Filtrar: WOD" in next_visit.text
+    assert "Reservar OPEN" not in next_visit.text
+    assert (both, everything) == ((True, True), (True, True))
+
+
+def test_a_chosen_type_that_disappears_is_ignored(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.post("/filtro", data={"day": MONDAY, "class_type": "YOGA"}, follow_redirects=True)
+
+    # Asserts
+    assert "Reservar OPEN" in page.text
+
+
+def test_class_types_have_their_own_color():
+    # Invoke method
+    unknown = hue("YOGA")
+
+    # Asserts
+    assert hue("WOD") != hue("OPEN")
+    assert unknown == hue("YOGA")
+    assert 0 <= unknown < 360
 
 
 def test_main_starts_the_booker_and_the_website(store, monkeypatch):
