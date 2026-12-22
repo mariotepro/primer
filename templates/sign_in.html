@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block content %}
+<h1>Primer</h1>
+<p>Elige tus clases y se reservan solas en cuanto se abren.</p>
+<form method="post" class="sign-in">
+  <label>Usuario de AimHarder
+    <input name="username" type="email" autocomplete="username" value="{{ username or '' }}" required>
+  </label>
+  <label>Contraseña de AimHarder
+    <input name="password" type="password" autocomplete="current-password" required>
+  </label>
+  <button>Entrar</button>
+</form>
+<p class="muted">La contraseña se guarda cifrada en este servidor, porque hace falta para reservar por ti.</p>
+{% endblock %}
