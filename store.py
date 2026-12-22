@@ -82,11 +82,11 @@ class Store:
             return db.execute("SELECT username, password FROM users WHERE id = ?", (user_id,)).fetchone()
 
     def add_request(self, user_id: int, class_id: int, class_name: str, starts_at: datetime) -> None:
-        """Ask for a class. Asking again only has an effect if the previous request failed."""
+        """Ask for a class. Asking again reopens the request, as it may have failed or been cancelled in AimHarder."""
         with self._transaction() as db:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '' WHERE status = 'failed'",
+                "ON CONFLICT DO UPDATE SET status = 'pending', detail = ''",
                 (user_id, class_id, class_name, starts_at.isoformat()),
             )
 

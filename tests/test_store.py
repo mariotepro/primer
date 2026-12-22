@@ -50,8 +50,8 @@ def test_pending_puts_the_admin_first_and_respects_the_limit(store):
     assert {r.starts_at for r in pending} == {STARTS}
 
 
-@pytest.mark.parametrize(("status", "expected"), [(FAILED, PENDING), (BOOKED, BOOKED)])
-def test_asking_again_only_reopens_failed_requests(store, status, expected):
+@pytest.mark.parametrize("status", [FAILED, BOOKED])
+def test_asking_again_reopens_the_request(store, status):
     # Data
     user_id = store.save_user("ana", PASSWORD)
     store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
@@ -62,7 +62,7 @@ def test_asking_again_only_reopens_failed_requests(store, status, expected):
 
     # Asserts
     [request] = store.user_requests(user_id, since=STARTS)
-    assert request["status"] == expected
+    assert (request["status"], request["detail"]) == (PENDING, "")
 
 
 def test_past_requests_are_not_listed(store):

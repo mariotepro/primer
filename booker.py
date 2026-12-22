@@ -126,7 +126,8 @@ class Booker:
     def _serve_next(self, waiting: list[Request], sessions: dict[str, AimHarder], errors: dict[int, int]) -> None:
         """Try the first request that is not stuck in errors, and wait if it has to be repeated."""
         ready = [r for r in waiting if errors.get(r.id, 0) < MAX_ERRORS]
-        request = (ready or waiting)[0]
+        # When all are stuck, the one with fewest errors goes first, so that they take turns.
+        request = ready[0] if ready else min(waiting, key=lambda r: errors[r.id])
         try:
             finished = self._attempt(request, sessions, check_first=request.id in errors)
         except LoginError as error:

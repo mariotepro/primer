@@ -1,5 +1,6 @@
 """Tests of the website, with AimHarder mocked."""
 
+import logging
 import runpy
 from datetime import datetime
 from unittest.mock import patch
@@ -231,6 +232,7 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
     # Data
     monkeypatch.setenv("PRIMER_KEY", "A" * 43 + "=")
     monkeypatch.setenv("PRIMER_ADMIN", ADMIN)
+    monkeypatch.setenv("PRIMER_LOG", "DEBUG")
     monkeypatch.setenv("PRIMER_DB", store.path)
 
     # Mock methods
@@ -242,3 +244,4 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
     thread.return_value.start.assert_called_once_with()
     assert thread.call_args.kwargs["target"].__name__ == "run"
     assert serve.call_args.kwargs == {"port": 8000}
+    assert not logging.getLogger("urllib3").isEnabledFor(logging.DEBUG)

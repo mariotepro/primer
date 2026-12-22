@@ -173,6 +173,8 @@ def upcoming_classes(day: date) -> list[dict]:
 def main() -> None:
     """Start the booker and the website."""
     logging.basicConfig(level=os.environ.get("PRIMER_LOG", "INFO"))
+    # Its debug messages include the URL with the AimHarder session token.
+    logging.getLogger("urllib3").setLevel(logging.INFO)
     key = os.environ["PRIMER_KEY"]
     store = Store(os.environ.get("PRIMER_DB", "primer.db"), key, os.environ["PRIMER_ADMIN"])
     Thread(target=Booker(store).run, daemon=True).start()

@@ -64,10 +64,8 @@ button.secondary { background: transparent; border-color: var(--border); color: 
 .status.waitlisted { color: var(--warning); }
 .status.failed { color: var(--error); }
 
-.days { display: flex; gap: .5rem; overflow-x: auto; padding-bottom: .5rem; margin-bottom: .5rem; }
+.days { display: grid; grid-template-columns: repeat(auto-fit, minmax(3rem, 1fr)); gap: .5rem; margin-bottom: 1rem; }
 .days a {
-  flex: none;
-  min-width: 3rem;
   padding: .375rem;
   border: 1px solid var(--border);
   border-radius: .5rem;

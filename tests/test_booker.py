@@ -135,6 +135,20 @@ def test_after_five_errors_the_admin_lets_the_others_go_ahead(store, box):
     assert results(store) == {ADMIN: ("booked", ""), "ana": ("booked", "")}
 
 
+def test_stuck_requests_take_turns(store, box):
+    # Data
+    ask(store, "ana", "luis")
+    box.failures = [(requests.ConnectionError(), False)] * 12
+
+    # Invoke method
+    Booker(store).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    order = [username for username, _ in box.calls]
+    assert order[10:] == ["ana", "luis", "ana", "luis"]
+    assert results(store) == {"ana": ("booked", ""), "luis": ("booked", "")}
+
+
 def test_lost_answer_is_not_booked_twice(store, box):
     # Data
     ask(store, "ana")
