@@ -1,0 +1,16 @@
+services:
+  primer:
+    build: .
+    init: true  # So that it stops at once
+    restart: unless-stopped
+    environment:
+      PRIMER_KEY: ${PRIMER_KEY:?}
+      PRIMER_ADMIN: ${PRIMER_ADMIN:?}
+    ports:
+      # Only reachable from the server itself: the HTTPS proxy goes in front.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - data:/data
+
+volumes:
+  data:
