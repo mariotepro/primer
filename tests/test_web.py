@@ -11,6 +11,7 @@ import pytest
 import requests
 
 from aimharder import LoginError, SessionExpired
+from booker import OPENS_BEFORE
 from conftest import ADMIN, BOOKING_ID, box_class
 from store import PENALTY_LASTS
 from watcher import DAYS_AHEAD, Watcher
@@ -948,3 +949,58 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
     assert thread.return_value.start.call_count == 2
     assert serve.call_args.kwargs == {"port": 8000}
     assert not logging.getLogger("urllib3").isEnabledFor(logging.DEBUG)
+
+
+@pytest.mark.parametrize(
+    ("starts_at", "penalized", "trying"),
+    [
+        (NOW + OPENS_BEFORE, False, True),
+        (NOW + OPENS_BEFORE + timedelta(minutes=1), False, False),
+        (NOW + PENALTY_LASTS + timedelta(hours=1), True, False),
+    ],
+    ids=["open", "not open yet", "waiting for the penalty to end"],
+)
+def test_shows_which_classes_are_being_booked(app, store, starts_at, penalized, trying):
+    # Data
+    client = browser(app)
+    store.add_request(1, WOD_ID, "WOD", starts_at)
+    if penalized:
+        store.penalize(store.pending(starts_at, NOW)[0], NOW, "Penalización en curso")
+
+    # Invoke method
+    page = client.get(MY_CLASSES).text
+
+    # Asserts
+    assert ("Reservando…" in page) == trying
+    assert ('class="spinner"' in page) == trying
+    assert "Quitar WOD" in page
+
+
+def test_an_open_class_shows_in_the_schedule_that_it_is_being_booked(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.post(
+        REQUESTS, query_string={"dia": NOW.date()}, data={"day": NOW.date(), "class_id": WOD_ID}, follow_redirects=True
+    ).text
+
+    # Asserts
+    assert "Reservando…" in page
+    assert 'class="spinner"' in page
+    assert "Reservar WOD" not in page
+
+
+def test_the_page_notices_that_a_class_starts_being_booked(app, store):
+    # Data
+    client = browser(app)
+    store.add_request(1, WOD_ID, "WOD", NOW + OPENS_BEFORE + timedelta(seconds=1))
+    before = client.get(CHANGES).text
+
+    # Mock methods
+    with patch("web.box_now", return_value=NOW + timedelta(seconds=1)):
+        # Invoke method
+        after = client.get(CHANGES).text
+
+    # Asserts
+    assert after != before

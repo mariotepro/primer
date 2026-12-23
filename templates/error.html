@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
-<h1>{{ title }}</h1>
-<p>{{ text }} <a href="{{ url_for('site.schedule') }}">Volver al horario</a></p>
+<div data-dialog>
+  <h1>{{ title }}</h1>
+  <p>{{ text }} <a href="{{ url_for('site.schedule') }}">Volver al horario</a></p>
+</div>
 {% endblock %}

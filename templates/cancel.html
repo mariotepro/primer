@@ -2,13 +2,15 @@
 {% from "request.html" import description with context %}
 
 {% block content %}
-<h1>¿Cancelar esta clase?</h1>
-<ul class="list"><li class="colored" style="--hue: {{ item.class_name | hue }}">{{ description(item) }}</li></ul>
-{% if warning %}<p class="notice" role="alert">{{ warning }}</p>
-{% else %}<p>Se cancela en AimHarder y otra persona puede quedarse con tu sitio.</p>{% endif %}
-<form class="actions" method="post">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <button class="red" {% if warning %}name="accept_loss" value="1"{% endif %}>{{ "Cancelar de todas formas" if warning else "Sí, cancelar" }}</button>
-  <a class="button secondary" href="{{ url_for('site.schedule', dia=request.args.dia) if request.args.dia else url_for('site.my_classes') }}">No, volver</a>
-</form>
+<div data-dialog>
+  <h1>¿Cancelar esta clase?</h1>
+  <ul class="list"><li class="colored" style="--hue: {{ item.class_name | hue }}">{{ description(item) }}</li></ul>
+  {% if warning %}<p class="notice" role="alert">{{ warning }}</p>
+  {% else %}<p>Se cancela en AimHarder y otra persona puede quedarse con tu sitio.</p>{% endif %}
+  <form class="actions" method="post" action="{{ url_for('site.cancel_place', request_id=item.id, dia=request.args.dia) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="red" {% if warning %}name="accept_loss" value="1"{% endif %}>{{ "Cancelar de todas formas" if warning else "Sí, cancelar" }}</button>
+    <a class="button secondary" autofocus href="{{ url_for('site.schedule', dia=request.args.dia) if request.args.dia else url_for('site.my_classes') }}">No, volver</a>
+  </form>
+</div>
 {% endblock %}

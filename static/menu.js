@@ -4,8 +4,8 @@ const MIN_SWIPE_PX = 60;
 let start = null;
 
 document.addEventListener("touchstart", (event) => {
-  // Two fingers are a zoom, and the bar of days has its own swipe.
-  const isSwipe = event.touches.length === 1 && !event.target.closest(".days");
+  // Two fingers are a zoom, the bar of days has its own swipe, and a question has to be answered first.
+  const isSwipe = event.touches.length === 1 && !event.target.closest(".days, dialog");
   start = isSwipe ? event.touches[0] : null;
 }, { passive: true });
 

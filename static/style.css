@@ -145,6 +145,23 @@ a.secondary { justify-content: center; border-color: var(--border); color: var(-
 .choices { display: grid; gap: .5rem; }
 .choices button { width: 100%; }
 
+/* An open ring that turns, while a class is being booked or the answer to a button is on its way. */
+.spinner, [aria-busy="true"]::after {
+  content: "";
+  width: 1.75rem;
+  height: 1.75rem;
+  margin: .5rem auto;
+  border: 3px solid var(--accent);
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: turn .8s linear infinite;
+}
+@keyframes turn { to { rotate: 1turn; } }
+/* It takes the place of the button, so that nothing around it moves. */
+[aria-busy="true"] { display: grid; }
+[aria-busy="true"] > * { grid-area: 1 / 1; visibility: hidden; }
+[aria-busy="true"]::after { grid-area: 1 / 1; }
+
 li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
@@ -199,3 +216,9 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 
 .notice { padding: .75rem 1rem; border-left: 4px solid var(--error); background: var(--surface); }
 a { color: var(--accent); }
+.toast { position: fixed; inset: auto 1rem max(1rem, env(safe-area-inset-bottom)); max-width: 38rem; margin: 0 auto; border-radius: .5rem; box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / 50%); }
+
+dialog { width: calc(100% - 2rem); max-width: 28rem; padding: 0; border: 1px solid var(--border); border-radius: .75rem; background: var(--background); color: inherit; }
+dialog::backdrop { background: rgb(0 0 0 / 60%); }
+/* The space is inside, so that only a tap out of the box is a tap on the dialog itself. */
+dialog > div { padding: 1.25rem; }
