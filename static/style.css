@@ -11,7 +11,8 @@
   --error: #ff9d94;
 }
 
-* { box-sizing: border-box; }
+/* A double tap does not zoom, as two quick taps on the buttons are common. Pinching still does. */
+* { box-sizing: border-box; touch-action: manipulation; }
 
 body {
   margin: 0;
