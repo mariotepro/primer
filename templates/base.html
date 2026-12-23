@@ -34,7 +34,24 @@
         <a href="{{ url_for('site.panel.log') }}">Registro de actividad</a>{% endif %}
         <a href="{{ url_for('site.info') }}">Datos que guardamos</a>
         <a href="{{ url_for('site.about') }}">Acerca de</a>
-        <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Cerrar sesión</button></form>
+        {% if g.accounts | length > 1 %}
+        <details>
+          <summary>Cambiar de cuenta</summary>
+          <form class="accounts" method="post" action="{{ url_for('site.switch_account') }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% for account in g.accounts %}
+            <button name="username" value="{{ account.username }}" {% if account.id == g.user.id %}aria-current="true"{% endif %}>
+              <span class="initial" aria-hidden="true">{{ (account.name or account.username)[0] | upper }}</span>
+              <span>{{ account.name or "Sin nombre" }}<small>{{ account.username }}</small></span>
+            </button>
+            {% endfor %}
+            <a href="{{ url_for('site.sign_in', otra=1) }}"><span class="initial" aria-hidden="true">+</span>Abrir sesión con otra cuenta</a>
+          </form>
+        </details>
+        {% else %}
+        <a href="{{ url_for('site.sign_in', otra=1) }}">Cambiar de cuenta</a>
+        {% endif %}
+        <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Cerrar sesión{% if g.accounts | length > 1 %} de {{ g.user.name or g.user.username }}{% endif %}</button></form>
       </nav>
       {% endif %}
     </header>

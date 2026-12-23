@@ -78,11 +78,15 @@ a.button {
 #pages a:hover { background: var(--border); }
 #pages a[aria-current] { border-left: .25rem solid var(--accent); padding-left: 1.25rem; color: var(--accent); font-weight: 600; }
 
+a.secondary { justify-content: center; border-color: var(--border); color: var(--text); }
+
 .avatar { margin-left: auto; width: 2.75rem; padding: 0; border-radius: 50%; font-size: 1.125rem; }
 #menu {
   position: absolute;
   inset: 4.25rem max(1rem, calc(50vw - 19rem)) auto auto;
   min-width: 15rem;
+  max-width: calc(100vw - 2rem);
+  max-height: calc(100dvh - 5.25rem);
   margin: 0;
   padding: .5rem 0;
   border: 1px solid var(--border);
@@ -106,7 +110,15 @@ a.button {
   font-weight: 400;
   text-decoration: none;
 }
-#menu a:hover, #menu button:hover { background: var(--border); }
+#menu summary { display: flex; justify-content: space-between; align-items: center; min-height: 2.75rem; padding: 0 1rem; cursor: pointer; }
+#menu summary::after { content: "▾"; color: var(--muted); }
+#menu [open] summary::after { content: "▴"; }
+#menu .accounts { padding: .25rem 0; border: solid var(--border); border-width: 1px 0; background: var(--background); }
+#menu .accounts a, #menu .accounts button { gap: .75rem; min-height: 3.25rem; text-align: left; }
+#menu .accounts [aria-current]::after { content: "✓"; margin-left: auto; color: var(--accent); font-weight: 600; }
+.initial { display: grid; flex: 0 0 2rem; height: 2rem; place-items: center; border-radius: 50%; background: var(--border); font-weight: 600; }
+[aria-current] > .initial { background: var(--accent); color: var(--on-accent); }
+#menu a:hover, #menu summary:hover, #menu button:hover { background: var(--border); }
 
 .fields { display: grid; gap: 1rem; margin: 1.5rem 0; }
 .fields input {

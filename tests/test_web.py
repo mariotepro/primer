@@ -20,10 +20,12 @@ NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
 STARTS = datetime(2027, 1, 11, 19, 0)
 ANA = "ana@box.es"
+LUIS = "luis@box.es"
 OPEN_ID, WOD_ID, CANCELLED_ID = 1, 2, 3
 HOME = "/"
 MY_CLASSES = "/mis-clases"
 SIGN_IN = "/entrar"
+ACCOUNT = "/cuenta"
 REQUESTS = "/reservas"
 PANEL = "/admin/"
 LOG = "/admin/registro"
@@ -157,6 +159,7 @@ def test_forms_without_token_are_rejected(app, store):
 
     # Asserts
     assert answer.status_code == 400
+    assert "Esta página se ha quedado antigua" in answer.text
     assert store.user_requests(1, since=NOW) == []
 
 
@@ -170,6 +173,121 @@ def test_sign_out(app):
     # Asserts
     answer = client.get(HOME)
     assert answer.location == SIGN_IN
+
+
+def add_account(client, username):
+    """Open the session of another account in the same browser."""
+    return client.post(SIGN_IN, query_string={"otra": 1}, data={"username": username, "password": "buena"})
+
+
+def test_opens_a_second_account_and_changes_between_them(app, store):
+    # Data
+    client = browser(app)
+    store.rename_user(1, "Ana López")
+
+    # Invoke method
+    alone = client.get(HOME)
+    form = client.get(SIGN_IN, query_string={"otra": 1})
+    add_account(client, LUIS)
+    page_of_luis = ask(client)
+    client.post(ACCOUNT, data={"username": ANA})
+    page_of_ana = client.get(MY_CLASSES)
+
+    # Asserts
+    assert "Cambiar de cuenta" in alone.text
+    assert ACCOUNT not in alone.text
+    assert "La de Ana López seguirá abierta" in form.text
+    assert f'value="{ANA}"' in page_of_luis.text
+    assert f"Cerrar sesión de {LUIS}" in page_of_luis.text
+    assert "Cerrar sesión de Ana López" in page_of_ana.text
+    # Each one only has their own classes.
+    assert "Todavía no has pedido ninguna clase" in page_of_ana.text
+    assert len(store.user_requests(2, since=NOW)) == 1
+
+
+def test_cannot_change_to_an_account_that_is_not_open_in_the_browser(app):
+    # Data
+    browser(app, LUIS)
+    client = browser(app)
+
+    # Invoke method
+    answer = client.post(ACCOUNT, data={"username": LUIS})
+
+    # Asserts
+    assert answer.status_code == 403
+    assert f"<small>{ANA}</small>" in client.get(HOME).text
+
+
+def test_a_form_opened_before_changing_account_does_not_act_on_the_new_one(app, store):
+    # Data
+    client = browser(app)
+    app.config["WTF_CSRF_ENABLED"] = True
+    # As a browser does, because the token is only accepted from the same website.
+    client.environ_base["HTTP_REFERER"] = "https://localhost/"
+    form = {"day": MONDAY, "class_id": WOD_ID, "csrf_token": token(client.get(HOME))}
+    with client.session_transaction() as session:
+        session["accounts"] = [ANA, LUIS]
+    store.save_user(LUIS, "buena")
+
+    # Invoke method
+    before = client.post(REQUESTS, data=form)
+    client.post(ACCOUNT, data={"username": LUIS, "csrf_token": form["csrf_token"]})
+    after = client.post(REQUESTS, data=form)
+
+    # Asserts
+    assert (before.status_code, after.status_code) == (302, 400)
+    assert store.user_requests(2, since=NOW) == []
+
+
+def token(page):
+    """Return the form token of a page."""
+    return re.search(r'name="csrf_token" value="([^"]+)"', page.text)[1]
+
+
+def test_signing_out_only_closes_the_current_account(app):
+    # Data
+    client = browser(app)
+    add_account(client, LUIS)
+
+    # Invoke method
+    first = client.post("/salir")
+    page = client.get(HOME)
+    second = client.post("/salir")
+
+    # Asserts
+    assert first.location == HOME
+    assert f"<small>{ANA}</small>" in page.text
+    assert LUIS not in page.text
+    assert second.location == SIGN_IN
+
+
+def test_an_account_that_is_blocked_leaves_the_others_open(app, store):
+    # Data
+    client = browser(app)
+    add_account(client, LUIS)
+    store.set_blocked(2, True)
+
+    # Invoke method
+    page = client.get(HOME, follow_redirects=True)
+
+    # Asserts
+    assert f"{LUIS}: {BLOCKED}" in page.text
+    assert f"<small>{ANA}</small>" in page.text
+
+
+def test_sessions_from_before_several_accounts_still_work(app):
+    # Data
+    client = browser(app)
+    with client.session_transaction() as session:
+        del session["accounts"]
+
+    # Invoke method
+    page = client.get(HOME)
+    add_account(client, LUIS)
+
+    # Asserts
+    assert page.status_code == 200
+    assert f'value="{ANA}"' in client.get(HOME).text
 
 
 def test_asks_for_a_class(app, store):
@@ -200,7 +318,7 @@ def test_unavailable_classes_cannot_be_asked_for(app, store, class_id, day):
 
 def test_users_only_see_and_remove_their_own_requests(app, store):
     # Data
-    ana, luis = browser(app), browser(app, "luis@box.es")
+    ana, luis = browser(app), browser(app, LUIS)
     ask(ana)
 
     # Invoke method
@@ -411,7 +529,7 @@ def test_the_password_is_not_logged(app, aimharder, caplog):
 
 def test_users_cannot_use_the_admin_panel(app, store):
     # Data
-    luis = browser(app, "luis@box.es")
+    luis = browser(app, LUIS)
     client = browser(app)
 
     # Invoke method
@@ -522,7 +640,7 @@ def test_the_session_of_a_deleted_user_is_not_valid_for_who_gets_their_id(app, s
 
     # Invoke method
     admin.post("/admin/usuarios/2/borrar")
-    luis_id = store.save_user("luis@box.es", "buena")
+    luis_id = store.save_user(LUIS, "buena")
     answer = ana.get(HOME)
 
     # Asserts
@@ -541,7 +659,7 @@ def test_users_can_delete_their_account(app, store):
 
     # Asserts
     assert "Borrar mi cuenta y mis datos" in profile.text
-    assert "Tu cuenta y tus datos se han borrado" in page.text
+    assert f"La cuenta {ANA} y sus datos se han borrado" in page.text
     assert store.user(ANA) is None
     assert store.user_requests(1, since=NOW) == []
 
