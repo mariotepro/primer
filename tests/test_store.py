@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from conftest import ADMIN
-from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, Store
+from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENALTY_LASTS, PENDING, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
 CLASS_ID = 10
@@ -46,7 +46,7 @@ def test_pending_puts_the_admin_first_and_respects_the_limit(store):
     store.add_request(1, CLASS_ID, CLASS_NAME, STARTS + timedelta(days=7))
 
     # Invoke method
-    pending = store.pending(until=STARTS)
+    pending = store.pending(until=STARTS, now=STARTS)
 
     # Asserts
     assert [r.username for r in pending] == ["admin@box.es", "ana", "luis"]
@@ -80,15 +80,15 @@ def test_past_requests_are_not_listed(store):
     assert requests == []
 
 
-@pytest.mark.parametrize(("owner", "status", "left"), [(1, PENDING, 0), (2, PENDING, 1), (1, BOOKED, 1)])
-def test_only_own_pending_requests_are_removed(store, owner, status, left):
+@pytest.mark.parametrize(("owner", "status", "left"), [(1, PENDING, 0), (1, FAILED, 0), (2, PENDING, 1), (1, BOOKED, 1)])
+def test_only_own_requests_without_a_place_are_removed(store, owner, status, left):
     # Data
     user_id = store.save_user("ana", PASSWORD)
     store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
     store.finish(1, status)
 
     # Invoke method
-    store.remove_pending(owner, 1)
+    store.remove_request(owner, 1)
 
     # Asserts
     requests = store.user_requests(user_id, since=STARTS)
@@ -143,9 +143,9 @@ def test_requests_of_blocked_users_wait(store):
 
     # Invoke method
     store.set_blocked(user_id, True)
-    while_blocked = store.pending(until=STARTS)
+    while_blocked = store.pending(until=STARTS, now=STARTS)
     store.set_blocked(user_id, False)
-    after = store.pending(until=STARTS)
+    after = store.pending(until=STARTS, now=STARTS)
 
     # Asserts
     assert while_blocked == []
@@ -211,7 +211,7 @@ def test_deleting_a_user_deletes_their_log_and_nothing_is_added_later(store):
     ana, luis = store.save_user("ana", PASSWORD), store.save_user("luis", PASSWORD)
     for user_id in (ana, luis):
         store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
-    requests = store.pending(until=STARTS)
+    requests = store.pending(until=STARTS, now=STARTS)
     for request in requests:
         store.log_booking(STARTS, request, BOOKED, "")
 
@@ -222,3 +222,63 @@ def test_deleting_a_user_deletes_their_log_and_nothing_is_added_later(store):
     # Asserts
     [entry] = store.log(bookings=True)
     assert (entry["username"], entry["class_name"], entry["starts_at"]) == ("luis", CLASS_NAME, STARTS)
+
+
+def test_a_penalty_counts_from_the_first_time_and_only_delays_classes_after_it(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    detected = STARTS - PENALTY_LASTS - timedelta(hours=1)
+    for starts_at in (STARTS, STARTS + timedelta(days=1), detected + PENALTY_LASTS):
+        store.add_request(user_id, CLASS_ID, CLASS_NAME, starts_at)
+    first, second, too_soon = store.pending(until=STARTS + timedelta(days=1), now=detected)
+
+    # Invoke method
+    postponed = [
+        store.penalize(first, detected, "penalización"),
+        store.penalize(second, detected + timedelta(hours=5), "penalización"),
+        store.penalize(too_soon, detected, "penalización"),
+    ]
+
+    # Asserts
+    ends = detected + PENALTY_LASTS
+    until = STARTS + timedelta(days=1)
+    assert postponed == [True, True, False]
+    assert store.pending(until, now=ends - timedelta(seconds=1)) == [too_soon]
+    assert store.pending(until, now=ends) == [first, second, too_soon]
+
+
+def test_a_new_penalty_starts_when_the_old_one_is_over(store):
+    # Data
+    store.add_request(store.save_user("ana", PASSWORD), CLASS_ID, CLASS_NAME, STARTS)
+    [request] = store.pending(until=STARTS, now=STARTS)
+    detected = STARTS - 2 * PENALTY_LASTS - timedelta(hours=1)
+
+    # Invoke method
+    store.penalize(request, detected, "")
+    store.penalize(request, detected + PENALTY_LASTS, "")
+
+    # Asserts
+    [saved] = store.user_requests(1, since=STARTS)
+    assert saved["retry_at"] == detected + 2 * PENALTY_LASTS
+
+
+def test_requests_stop_waiting_when_the_penalty_ends_or_the_user_asks_again(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    detected = STARTS - timedelta(days=3)
+
+    for stop_waiting in (
+        lambda: store.end_penalty("ana"),
+        lambda: store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS),
+    ):
+        store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
+        [request] = store.pending(until=STARTS, now=detected)
+        store.penalize(request, detected, "")
+        waiting = store.pending(until=STARTS, now=detected)
+
+        # Invoke method
+        stop_waiting()
+
+        # Asserts
+        assert waiting == []
+        assert store.pending(until=STARTS, now=detected) == [request]

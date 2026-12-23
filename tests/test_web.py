@@ -234,7 +234,7 @@ def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, 
     # Asserts
     assert page.text.count(f">{label}<") == 2
     assert "Reservar WOD" not in page.text
-    assert ("Quitar WOD" in page.text) == (status == "pending")
+    assert ("Quitar WOD" in page.text) == (status in ("pending", "failed"))
     assert ("Reintentar WOD" in page.text) == (status == "failed")
 
 
@@ -254,6 +254,28 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     assert f'name="day" value="{MONDAY}"' in page.text
     assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in page.text
     assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["pending"]
+
+
+def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_removed(app, store):
+    # Data
+    client = browser(app)
+    ask(client)
+    [request] = store.pending(until=STARTS, now=NOW)
+    # Its booking is already open.
+    detected = STARTS - timedelta(days=3)
+    store.penalize(request, detected, "Penalización en curso")
+
+    # Mock methods
+    with patch("web.box_now", return_value=detected):
+        # Invoke method
+        page = client.get(HOME, query_string={"dia": MONDAY})
+        client.post("/reservas/1/quitar", data={"day": MONDAY})
+
+    # Asserts
+    assert page.text.count("Penalización en curso") == 2
+    assert page.text.count("Se vuelve a intentar el domingo 10/01 a las 19:00") == 2
+    assert page.text.index("Reintentar WOD") < page.text.index("Quitar WOD")
+    assert store.user_requests(1, since=NOW) == []
 
 
 def test_pages_are_served_without_asking_aimharder(app, aimharder):
@@ -407,7 +429,7 @@ def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
 def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store):
     # Data
     ask(browser(app))
-    [pending] = store.pending(until=STARTS)
+    [pending] = store.pending(until=STARTS, now=NOW)
     admin = browser(app, ADMIN)
 
     # Invoke method

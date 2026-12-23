@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "request.html" import description, status with context %}
+{% from "request.html" import description, outcome with context %}
 
 {% block content %}
 <h1 class="visually-hidden">Reservas</h1>
@@ -10,18 +10,21 @@
   {% for item in asked %}
   <li class="colored" style="--hue: {{ item.class_name | hue }}">
     {{ description(item) }}
-    {% if item.status == "pending" %}
-    <form method="post" action="{{ url_for('site.remove_request', request_id=item.id) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="day" value="{{ day }}">
-      <button class="secondary" aria-label="Quitar {{ item.class_name }} del {{ item.starts_at.strftime('%d/%m a las %H:%M') }}">Quitar</button>
-    </form>
-    {% elif item.status == "failed" %}
-    <form method="post" action="{{ url_for('site.add_request') }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="day" value="{{ item.starts_at.date() }}">
-      <button class="secondary" name="class_id" value="{{ item.class_id }}" aria-label="Reintentar {{ item.class_name }} del {{ item.starts_at.strftime('%d/%m a las %H:%M') }}">Reintentar</button>
-    </form>
+    {% if item.status in ("pending", "failed") %}
+    <div class="choices">
+      {% if item.status == "failed" or item.retry_at %}
+      <form method="post" action="{{ url_for('site.add_request') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="day" value="{{ item.starts_at.date() }}">
+        <button class="secondary" name="class_id" value="{{ item.class_id }}" aria-label="Reintentar {{ item.class_name }} del {{ item.starts_at.strftime('%d/%m a las %H:%M') }}">Reintentar</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ url_for('site.remove_request', request_id=item.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="day" value="{{ day }}">
+        <button class="secondary" aria-label="Quitar {{ item.class_name }} del {{ item.starts_at.strftime('%d/%m a las %H:%M') }}">Quitar</button>
+      </form>
+    </div>
     {% endif %}
   </li>
   {% endfor %}
@@ -82,10 +85,7 @@
       {{ item.time }}
       <strong>{{ item.className }}</strong>
       <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} plazas</small>
-      {% if mine %}
-      {{ status(mine) }}
-      {% if mine.detail %}<small>{{ mine.detail }}</small>{% endif %}
-      {% endif %}
+      {% if mine %}{{ outcome(mine) }}{% endif %}
     </div>
     {% if not mine %}
     <form method="post" action="{{ url_for('site.add_request') }}">

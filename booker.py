@@ -36,6 +36,9 @@ REASONS = {
     -9: "Has llegado al límite de clases de tu tarifa",
 }
 
+# AimHarder has no code of its own for penalties, so they are told by the text.
+PENALTY = "penalización"
+
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
 
@@ -111,8 +114,8 @@ class Booker:
 
     def _due(self) -> list[Request]:
         """Return the pending requests whose class is open or about to open."""
-        until = box_now() + OPENS_BEFORE + PREPARE_BEFORE
-        return self.store.pending(until)
+        now = box_now()
+        return self.store.pending(now + OPENS_BEFORE + PREPARE_BEFORE, now)
 
     def _prepare(self, waiting: list[Request], sessions: dict[str, AimHarder]) -> None:
         """Sign in the users ahead of the opening time."""
@@ -169,10 +172,20 @@ class Booker:
             return False
         if code in RESULTS:
             self._finish(request, RESULTS[code])
+            self.store.end_penalty(request.username)
         else:
             reason = REASONS.get(code) or answer.get("errorMssg") or f"Respuesta desconocida: {code}"
-            self._finish(request, FAILED, reason.replace("<br>", " "))
+            self._reject(request, reason.replace("<br>", " "))
         return True
+
+    def _reject(self, request: Request, reason: str) -> None:
+        """Record why a class was not booked. If it is a penalty, try again when it ends."""
+        if PENALTY not in reason.lower():
+            self._finish(request, FAILED, reason)
+        elif self.store.penalize(request, box_now(), reason):
+            self.store.log_booking(box_now(), request, PENDING, reason)
+        else:
+            self._finish(request, FAILED, f"{reason}. La penalización acaba después de la clase")
 
     def _fail(self, request: Request, error: LoginError) -> None:
         """Record a request that cannot go on without the user signing in again."""

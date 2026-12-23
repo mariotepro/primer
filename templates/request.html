@@ -1,14 +1,19 @@
 {% set labels = {"pending": "Pendiente", "booked": "Reservada", "waitlisted": "En lista de espera", "failed": "No reservada"} %}
 
-{% macro status(item) %}<span class="status {{ item.status }}">{{ labels[item.status] }}</span>{% endmacro %}
+{% macro outcome(item) %}
+<span class="status {{ item.status }}">{{ labels[item.status] }}</span>
+{% if item.status == "pending" and item.starts_at - opens_before > now %}
+<small>Se reserva el {{ (item.starts_at - opens_before) | weekday }} {{ (item.starts_at - opens_before).strftime("%d/%m a las %H:%M") }}</small>
+{% elif item.detail %}<small>{{ item.detail }}</small>{% endif %}
+{% if item.status == "pending" and item.retry_at %}
+<small>Se vuelve a intentar el {{ item.retry_at | weekday }} {{ item.retry_at.strftime("%d/%m a las %H:%M") }}</small>
+{% endif %}
+{% endmacro %}
 
 {% macro description(item) %}
 <div>
   {{ item.starts_at | weekday }} {{ item.starts_at.strftime("%d/%m · %H:%M") }}
   <strong>{{ item.class_name }}</strong>
-  {{ status(item) }}
-  {% if item.status == "pending" and item.starts_at - opens_before > now %}
-  <small>Se reserva el {{ (item.starts_at - opens_before) | weekday }} {{ (item.starts_at - opens_before).strftime("%d/%m a las %H:%M") }}</small>
-  {% elif item.detail %}<small>{{ item.detail }}</small>{% endif %}
+  {{ outcome(item) }}
 </div>
 {% endmacro %}

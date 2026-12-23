@@ -104,6 +104,9 @@ a.button {
 .list small, .list strong { display: block; }
 .list small { overflow-wrap: anywhere; }
 
+.choices { display: grid; gap: .5rem; }
+.choices button { width: 100%; }
+
 li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
