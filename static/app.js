@@ -78,6 +78,12 @@ document.addEventListener("change", (event) => {
   lastChange = lastChange.then(() => applyFilter(form)).catch(() => location.reload());
 });
 
+// The days downloaded before a change are old.
+document.addEventListener("refreshed", () => {
+  pages = new Map();
+  downloadDays().catch(ignoreFailure);
+});
+
 // Bring the chosen day into view, as the bar always starts at today.
 const chosenDay = document.querySelector(".days [aria-current]");
 chosenDay.parentElement.scrollLeft = chosenDay.offsetLeft - (chosenDay.parentElement.clientWidth - chosenDay.offsetWidth) / 2;

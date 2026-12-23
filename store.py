@@ -59,6 +59,7 @@ NEW_COLUMNS = {
     ("users", "name"): "ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''",
     ("users", "penalty_ends"): "ALTER TABLE users ADD COLUMN penalty_ends TEXT",
     ("requests", "retry_at"): "ALTER TABLE requests ADD COLUMN retry_at TEXT",
+    ("requests", "imported"): "ALTER TABLE requests ADD COLUMN imported INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -76,13 +77,17 @@ class Request:
 
 @dataclass(frozen=True)
 class UserRequest:
-    """Request that is pending or has a place, with what is needed to check it."""
+    """Request that is pending or has a place, with what is needed to check it.
+
+    It is imported if the user got the place in AimHarder without asking for it here.
+    """
 
     id: int
     user_id: int
     class_id: int
     starts_at: datetime
     status: str
+    imported: bool
 
 
 class Store:
@@ -180,9 +185,26 @@ class Store:
         with self._transaction() as db:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL",
+                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0",
                 (user_id, class_id, class_name, starts_at.isoformat()),
             )
+
+    def record_place(self, username: str, class_id: int, class_name: str, starts_at: datetime, status: str) -> None:
+        """Record a place that the user has in AimHarder, whoever asked for it."""
+        with self._transaction() as db:
+            # The username is checked because the user may have been deleted meanwhile, and their id reused.
+            db.execute(
+                "INSERT INTO requests (user_id, class_id, class_name, starts_at, status, imported) "
+                "SELECT id, ?, ?, ?, ?, 1 FROM users WHERE username = ? "
+                "ON CONFLICT DO UPDATE SET status = excluded.status, detail = '', retry_at = NULL "
+                "WHERE status != excluded.status",
+                (class_id, class_name, starts_at.isoformat(), status, username),
+            )
+
+    def forget_place(self, request: UserRequest) -> None:
+        """Delete an imported place, unless the user has asked for the class here since it was read."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM requests WHERE id = ? AND user_id = ? AND imported", (request.id, request.user_id))
 
     def user_requests(self, user_id: int, since: datetime) -> list[dict]:
         """Return the user's requests for classes starting from a given moment."""
@@ -232,12 +254,13 @@ class Store:
         """Return the requests that have not failed, for classes starting from a given moment."""
         with self._transaction() as db:
             rows = db.execute(
-                "SELECT id, user_id, class_id, starts_at, status FROM requests WHERE status != ? AND starts_at >= ?",
+                "SELECT id, user_id, class_id, starts_at, status, imported FROM requests "
+                "WHERE status != ? AND starts_at >= ?",
                 (FAILED, since.isoformat()),
             ).fetchall()
         return [
-            UserRequest(id_, user_id, class_id, datetime.fromisoformat(starts_at), status)
-            for id_, user_id, class_id, starts_at, status in rows
+            UserRequest(id_, user_id, class_id, datetime.fromisoformat(starts_at), status, bool(imported))
+            for id_, user_id, class_id, starts_at, status, imported in rows
         ]
 
     def change_status(self, request: UserRequest, status: str, detail: str) -> None:

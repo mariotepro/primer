@@ -34,7 +34,7 @@ from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.12"
+VERSION = "1.13"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -86,6 +86,9 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=True,
         PERMANENT_SESSION_LIFETIME=timedelta(days=365),
+        # The pages ask for changes all the time, and an answer on its way would bring back the cookie from before
+        # choosing another filter or account.
+        SESSION_REFRESH_EACH_REQUEST=False,
         # The form tokens last as long as the session, so a page left open keeps working.
         WTF_CSRF_TIME_LIMIT=None,
         STORE=store,
@@ -227,9 +230,8 @@ def submit_sign_in() -> Response | tuple[str, int]:
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.forbidden
     user_id = store.save_user(username, password)
     watcher.rejected.discard(user_id)
-    if store.schedule(box_now().date()) is None:
-        # The first user does not have to wait for the next turn.
-        watcher.wake.set()
+    # Their places in AimHarder are read now, instead of waiting for the next turn.
+    watcher.wake.set()
     session.permanent = True
     use_account(username)
     return redirect(url_for(SCHEDULE))
@@ -303,6 +305,7 @@ def schedule() -> str:
         day_statuses=day_statuses(asked),
         asked_by_class={(r["class_id"], r["starts_at"]): r for r in asked},
         opens_before=OPENS_BEFORE,
+        state=shown_state(asked, now),
         now=now,
     )
 
@@ -312,7 +315,16 @@ def my_classes() -> str:
     """Show the classes that the user has asked for and have not started."""
     now = box_now()
     asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
-    return render_template("my_classes.html", asked=asked, opens_before=OPENS_BEFORE, now=now)
+    return render_template(
+        "my_classes.html", asked=asked, opens_before=OPENS_BEFORE, state=shown_state(asked, now), now=now
+    )
+
+
+@site.get("/cambios")
+def changes() -> str:
+    """Return the state that the pages would show now, so that they know whether they are out of date."""
+    now = box_now()
+    return shown_state(current_app.config["STORE"].user_requests(g.user["id"], since=now), now)
 
 
 @site.post("/filtro")
@@ -400,6 +412,13 @@ def delete_user(user_id: int) -> Response:
 
 
 site.register_blueprint(panel)
+
+
+def shown_state(asked: list[dict], now: datetime) -> str:
+    """Sum up the user's classes and when the schedule was read, to notice when any of them changes."""
+    # The last day is the last one to be saved, so when it changes the others are ready.
+    _, updated_at = current_app.config["STORE"].schedule(now.date() + timedelta(days=DAYS_AHEAD)) or ([], None)
+    return hashlib.sha256(repr((g.user["id"], asked, updated_at)).encode()).hexdigest()[:16]
 
 
 def day_statuses(asked: list[dict]) -> dict[date, str]:

@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% from "request.html" import outcome with context %}
 
-{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>
+<script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
 
 {% set day_labels = {"failed": "Hay algún problema", "pending": "Hay algo pendiente", "waitlisted": "En lista de espera", "booked": "Todo reservado"} %}
 
 {% block content %}
 <h1>Horario</h1>
-<nav class="days" aria-label="Días">
+<nav class="days" aria-label="Días" data-live data-state="{{ state }}" data-state-address="{{ url_for('site.changes') }}">
   {% for option in days %}
   <a href="{{ url_for('site.schedule', dia=option) }}" {% if option == day %}aria-current="date"{% endif %}>
     <span>{{ (option | weekday)[:3] }}</span>{{ option.day }}
@@ -29,9 +30,9 @@
   </form>
 </details>
 {% endif %}
-{% if updated_at %}<p class="muted">Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
+{% if updated_at %}<p class="muted" data-live>Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
-<ul class="list" id="classes">
+<ul class="list" id="classes" data-live>
   {% for item in classes %}
   {% set mine = asked_by_class.get((item.id, item.starts_at)) %}
   <li class="colored" style="--hue: {{ item.className | hue }}">

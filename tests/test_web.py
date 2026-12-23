@@ -13,7 +13,7 @@ import requests
 from aimharder import LoginError
 from conftest import ADMIN, box_class
 from store import PENALTY_LASTS
-from watcher import Watcher
+from watcher import DAYS_AHEAD, Watcher
 from web import VERSION, create_app, day_statuses, hue
 
 NOW = datetime(2027, 1, 4, 12, 0)
@@ -24,6 +24,7 @@ LUIS = "luis@box.es"
 OPEN_ID, WOD_ID, CANCELLED_ID = 1, 2, 3
 HOME = "/"
 MY_CLASSES = "/mis-clases"
+CHANGES = "/cambios"
 SIGN_IN = "/entrar"
 ACCOUNT = "/cuenta"
 REQUESTS = "/reservas"
@@ -201,7 +202,7 @@ def test_opens_a_second_account_and_changes_between_them(app, store):
     assert f"Cerrar sesión de {LUIS}" in page_of_luis.text
     assert "Cerrar sesión de Ana López" in page_of_ana.text
     # Each one only has their own classes.
-    assert "Todavía no has pedido ninguna clase" in page_of_ana.text
+    assert "No tienes ninguna clase" in page_of_ana.text
     assert len(store.user_requests(2, since=NOW)) == 1
 
 
@@ -329,7 +330,7 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     left_after_ana = store.user_requests(1, since=NOW)
 
     # Asserts
-    assert "Todavía no has pedido ninguna clase" in page.text
+    assert "No tienes ninguna clase" in page.text
     assert len(left_after_luis) == 1
     assert left_after_ana == []
 
@@ -440,7 +441,45 @@ def test_pages_are_served_without_asking_aimharder(app, aimharder):
     aimharder.return_value.classes.assert_not_called()
 
 
-def test_first_sign_in_wakes_the_watcher(app, store, watcher):
+def test_signing_in_wakes_the_watcher(app, watcher):
+    # Invoke method
+    browser(app)
+
+    # Asserts
+    assert watcher.wake.is_set()
+
+
+@pytest.mark.parametrize("page", [HOME, MY_CLASSES])
+def test_the_pages_know_when_something_has_changed(app, store, page):
+    # Data
+    client = browser(app)
+    ask(client)
+    shown = re.search('data-state="([^"]+)"', client.get(page).text)[1]
+
+    # Invoke method
+    same = client.get(CHANGES).text
+    store.finish(1, "booked")
+    after_booking = client.get(CHANGES).text
+    store.save_schedule(NOW.date() + timedelta(days=DAYS_AHEAD), [], NOW)
+    after_reading_the_schedule = client.get(CHANGES).text
+
+    # Asserts
+    assert same == shown
+    assert len({shown, after_booking, after_reading_the_schedule}) == 3
+
+
+def test_asking_for_changes_does_not_send_the_cookie_again(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    answer = client.get(CHANGES)
+
+    # Asserts
+    assert "Set-Cookie" not in answer.headers
+
+
+def test_explains_that_there_is_no_schedule_yet(app, store):
     # Data
     store.schedules.clear()
 
@@ -448,16 +487,7 @@ def test_first_sign_in_wakes_the_watcher(app, store, watcher):
     page = browser(app).get(HOME)
 
     # Asserts
-    assert watcher.wake.is_set()
     assert "El horario tarda unos segundos en cargarse" in page.text
-
-
-def test_sign_in_does_not_wake_the_watcher_when_there_is_a_schedule(app, watcher):
-    # Invoke method
-    browser(app)
-
-    # Asserts
-    assert not watcher.wake.is_set()
 
 
 def test_rejected_stored_password_asks_to_sign_in_again(app, watcher):

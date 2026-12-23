@@ -1,8 +1,11 @@
 {% extends "base.html" %}
 {% from "request.html" import description with context %}
 
+{% block scripts %}<script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
+
 {% block content %}
 <h1>Mis clases</h1>
+<div data-live data-state="{{ state }}" data-state-address="{{ url_for('site.changes') }}">
 {% if asked %}
 <ul class="list">
   {% for item in asked %}
@@ -28,6 +31,7 @@
   {% endfor %}
 </ul>
 {% else %}
-<p>Todavía no has pedido ninguna clase. <a href="{{ url_for('site.schedule') }}">Elegir en el horario</a></p>
+<p>No tienes ninguna clase. <a href="{{ url_for('site.schedule') }}">Elegir en el horario</a></p>
 {% endif %}
+</div>
 {% endblock %}
