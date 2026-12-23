@@ -1,6 +1,6 @@
 services:
   primer:
-    image: code.mariote.pro/mariote/primer:1.11
+    image: code.mariote.pro/mariote/primer:1.12
     init: true  # So that it stops at once
     restart: unless-stopped
     environment:
