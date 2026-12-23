@@ -1,6 +1,7 @@
 """Keeps the shared schedule up to date and checks that the bookings are still in place."""
 
 import logging
+import sqlite3
 import time
 from datetime import timedelta
 from threading import Event
@@ -56,30 +57,34 @@ class Watcher:
             mine = [r for r in active if r.user_id == user["id"]]
             if schedule_saved and not mine:
                 continue
-            try:
-                client = sign_in(self.store, user["username"], user["password"])
-                self.rejected.discard(user["id"])
-                if not schedule_saved:
-                    self._save_schedule(client)
-                    schedule_saved = True
-                    self.store.log_download(box_now(), user["username"], DOWNLOADED, "")
-                self._check_bookings(client, [r for r in mine if r.status != PENDING])
-            except LoginError as error:
-                # Without the schedule, the error belongs to the attempt to read it.
-                if not schedule_saved:
-                    self.store.log_download(box_now(), user["username"], FAILED, explain(error))
-                LOGGER.warning("User %s has to sign in again: %s", user["id"], error)
-                LOGGER.debug(STACK_TRACE, exc_info=True)
-                # Meanwhile the user may have signed in with a new password, or have been deleted.
-                current = self.store.user(user["username"])
-                if current and current["password"] == user["password"]:
-                    self.rejected.add(user["id"])
-            except (SessionExpired, requests.RequestException, ConnectionError) as error:
-                if not schedule_saved:
-                    self.store.log_download(box_now(), user["username"], FAILED, explain(error))
-                LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)
-                LOGGER.debug(STACK_TRACE, exc_info=True)
+            schedule_saved = self._check_user(user, mine, schedule_saved)
         self._drop_changed([r for r in active if r.status == PENDING])
+
+    def _check_user(self, user: sqlite3.Row, mine: list[UserRequest], schedule_saved: bool) -> bool:
+        """Check the requests of a user, saving the schedule first if needed. Return whether it is saved."""
+        try:
+            client = sign_in(self.store, user["username"], user["password"])
+            self.rejected.discard(user["id"])
+            if not schedule_saved:
+                self._save_schedule(client)
+                schedule_saved = True
+                self.store.log_download(box_now(), user["username"], DOWNLOADED, "")
+            self._check_bookings(client, [r for r in mine if r.status != PENDING])
+        except (LoginError, SessionExpired, requests.RequestException, ConnectionError) as error:
+            LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+            # Without the schedule, the error belongs to the attempt to read it.
+            if not schedule_saved:
+                self.store.log_download(box_now(), user["username"], FAILED, explain(error))
+            if isinstance(error, LoginError):
+                self._reject(user)
+        return schedule_saved
+
+    def _reject(self, user: sqlite3.Row) -> None:
+        """Ask the user to sign in again, unless they have a new password or have been deleted meanwhile."""
+        current = self.store.user(user["username"])
+        if current and current["password"] == user["password"]:
+            self.rejected.add(user["id"])
 
     def _save_schedule(self, client: AimHarder) -> None:
         """Store the days shown on the website and one more, so that it is ready at midnight."""
