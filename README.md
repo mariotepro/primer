@@ -19,8 +19,8 @@ Los datos quedan en el volumen `data`.
 ## Publicar una versión
 ```sh
 docker login code.mariote.pro
-docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:1.5 .
-docker push code.mariote.pro/mariote/primer:1.5
+docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:1.6 .
+docker push code.mariote.pro/mariote/primer:1.6
 ```
 
 Después cambia la etiqueta en `compose.yaml` y en el stack, y vuelve a desplegar.

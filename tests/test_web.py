@@ -1,6 +1,7 @@
 """Tests of the website, with AimHarder mocked."""
 
 import logging
+import re
 import runpy
 from datetime import date, datetime, timedelta
 from unittest.mock import patch
@@ -74,6 +75,27 @@ def test_sign_in_page_is_public(app):
 
     # Asserts
     assert page.status_code == 200
+
+
+def test_the_address_of_static_files_changes_with_their_content(store, watcher, tmp_path):
+    # Data
+    style = tmp_path / "style.css"
+
+    def address():
+        """Return the address of the style sheet in a page, with the current files."""
+        with patch("web.STATIC_FOLDER", tmp_path):
+            page = create_app(store, watcher, "clave").test_client().get(SIGN_IN)
+        return re.search(r"/static/style\.css\?v=\w+", page.text)[0]
+
+    # Invoke method
+    style.write_text("a")
+    first, again = address(), address()
+    style.write_text("b")
+    changed = address()
+
+    # Asserts
+    assert first == again
+    assert changed != first
 
 
 def test_visitors_are_sent_to_sign_in(app):
