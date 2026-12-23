@@ -9,12 +9,21 @@
   <link rel="icon" href="{{ url_for('static', filename='logo.svg') }}" type="image/svg+xml">
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='logo.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% if g.user %}<script src="{{ url_for('static', filename='menu.js') }}" type="module"></script>{% endif %}
   {% block scripts %}{% endblock %}
 </head>
 <body>
   <main>
     {% block header %}
     <header>
+      {% if g.user %}
+      <button class="secondary menu-button" popovertarget="pages" aria-label="Menú"><span aria-hidden="true">☰</span></button>
+      <nav id="pages" popover aria-label="Páginas">
+        {% for endpoint, title in (("site.schedule", "Horario"), ("site.my_classes", "Mis clases")) %}
+        <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ title }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
       <a class="brand" href="{{ url_for('site.schedule') }}"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="40" height="40">¡Prímer!</a>
       {% if g.user %}
       <button class="avatar" popovertarget="menu"><span aria-hidden="true">{{ (g.user.name or g.user.username)[0] | upper }}</span><span class="visually-hidden">Menú de perfil</span></button>
