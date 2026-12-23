@@ -126,7 +126,6 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 .filter form { padding: 0 1rem 1rem; }
 .filter label { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; cursor: pointer; }
 .filter input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: hsl(var(--hue) 75% 60%); }
-.filter button { margin-top: .5rem; }
 
 .about { margin-top: 3rem; text-align: center; }
 

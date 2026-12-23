@@ -198,8 +198,16 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     assert left_after_ana == []
 
 
-@pytest.mark.parametrize(("status", "label"), [("booked", "Reservada"), ("waitlisted", "En lista de espera")])
-def test_booked_classes_are_not_offered_again(app, store, status, label):
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        ("pending", "Pendiente"),
+        ("booked", "Reservada"),
+        ("waitlisted", "En lista de espera"),
+        ("failed", "No reservada"),
+    ],
+)
+def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, store, status, label):
     # Data
     client = browser(app)
     ask(client)
@@ -209,22 +217,26 @@ def test_booked_classes_are_not_offered_again(app, store, status, label):
     page = client.get(HOME, query_string={"dia": MONDAY})
 
     # Asserts
-    assert page.text.count(label) == 2
+    assert page.text.count(f">{label}<") == 2
     assert "Reservar WOD" not in page.text
+    assert ("Quitar WOD" in page.text) == (status == "pending")
+    assert ("Reintentar WOD" in page.text) == (status == "failed")
 
 
-def test_shows_why_a_request_failed_and_offers_it_again(app, store):
+def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Data
     client = browser(app)
     ask(client)
     store.finish(1, "failed", "La clase está llena")
 
     # Invoke method
-    page = client.get(HOME, query_string={"dia": MONDAY})
+    before = client.get(HOME)
+    ask(client)
 
     # Asserts
-    assert "La clase está llena" in page.text
-    assert "Reservar WOD a las 19:00" in page.text
+    assert "La clase está llena" in before.text
+    assert f'name="day" value="{MONDAY}"' in before.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["pending"]
 
 
 def test_pages_are_served_without_asking_aimharder(app, aimharder):
