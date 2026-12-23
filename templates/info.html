@@ -29,4 +29,6 @@
 
 <h2>Cookies</h2>
 <p>Una sola, para recordar tu sesión en este dispositivo. Desaparece si pasas un año sin entrar o si cierras la sesión.</p>
+
+{% if not g.user %}<a class="button" href="{{ url_for('site.sign_in') }}">Volver a la entrada</a>{% endif %}
 {% endblock %}

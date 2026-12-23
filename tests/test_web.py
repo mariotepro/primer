@@ -77,6 +77,20 @@ def test_sign_in_page_is_public(app):
 
     # Asserts
     assert page.status_code == 200
+    assert f'href="{INFO}"' in page.text
+
+
+def test_the_app_can_be_installed_without_signing_in(app):
+    # Data
+    client = app.test_client()
+    page = client.get(SIGN_IN)
+
+    # Invoke method
+    manifest = client.get(re.search(r'rel="manifest" href="([^"]+)"', page.text)[1]).json
+
+    # Asserts
+    assert (manifest["start_url"], manifest["display"]) == (HOME, "standalone")
+    assert [client.get(f"/static/{icon['src']}").status_code for icon in manifest["icons"]] == [200, 200]
 
 
 def test_the_address_of_static_files_changes_with_their_content(store, watcher, tmp_path):
@@ -488,6 +502,7 @@ def test_info_is_public_and_shows_the_menu_to_users(app, signed_in, has_menu):
     # Asserts
     assert "Tu contraseña no se le enseña a nadie" in page.text
     assert ("Cerrar sesión" in page.text) == has_menu
+    assert ("Volver a la entrada" in page.text) != has_menu
 
 
 def test_about_shows_the_version_that_is_installed(app):
