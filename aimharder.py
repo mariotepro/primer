@@ -40,7 +40,9 @@ def explain(error: Exception) -> str:
 
 def start_time(item: dict, day: date) -> datetime:
     """Return when a class starts. Its timeid is the start time and the length in minutes, like 0730_60."""
-    return datetime.strptime(f"{day} {item['timeid'][:4]}", "%Y-%m-%d %H%M")
+    timeid = item["timeid"]
+    # Every page works out the time of all the classes, and strptime is ten times slower.
+    return datetime(day.year, day.month, day.day, int(timeid[:2]), int(timeid[2:4]))
 
 
 class AimHarder:

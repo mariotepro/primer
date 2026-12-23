@@ -33,10 +33,12 @@ from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.7"
+VERSION = "1.8"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
+# Writing to the disk is slow, so the visits closer than this are not recorded.
+VISIT_INTERVAL = timedelta(minutes=1)
 # Color of each class type, as a hue in degrees, chosen so that the current types of the box do not look alike.
 HUES = {
     "HALTEROFILIA": 0,
@@ -116,7 +118,9 @@ def require_user() -> Response | None:
     store = current_app.config["STORE"]
     user = store.user(session.get(USERNAME, ""))
     if user and not user["blocked"] and user["id"] not in current_app.config["WATCHER"].rejected:
-        store.record_visit(user["id"], box_now())
+        now = box_now()
+        if not user["last_seen"] or now - datetime.fromisoformat(user["last_seen"]) >= VISIT_INTERVAL:
+            store.record_visit(user["id"], now)
         g.user = user
         g.is_admin = user["username"] == store.admin
         return None

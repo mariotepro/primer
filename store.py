@@ -98,6 +98,11 @@ class Store:
             for column, statement in NEW_COLUMNS.items():
                 if not db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", column).fetchone():
                     db.execute(statement)
+            # Every page needs all the days, so they are also kept in memory. Only this process changes them.
+            self.schedules = {
+                row["day"]: (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"]))
+                for row in db.execute("SELECT * FROM schedule")
+            }
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -164,12 +169,11 @@ class Store:
                 "INSERT OR REPLACE INTO schedule (day, classes, updated_at) VALUES (?, ?, ?)",
                 (day.isoformat(), json.dumps(classes), updated_at.isoformat()),
             )
+        self.schedules[day.isoformat()] = (classes, updated_at)
 
     def schedule(self, day: date) -> tuple[list[dict], datetime] | None:
         """Return the classes of a day and when they were read, or None if they have not been read yet."""
-        with self._transaction() as db:
-            row = db.execute("SELECT classes, updated_at FROM schedule WHERE day = ?", (day.isoformat(),)).fetchone()
-        return (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"])) if row else None
+        return self.schedules.get(day.isoformat())
 
     def add_request(self, user_id: int, class_id: int, class_name: str, starts_at: datetime) -> None:
         """Ask for a class. Asking again reopens the request, as it may have failed or been cancelled in AimHarder."""
