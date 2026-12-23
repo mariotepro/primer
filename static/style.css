@@ -157,8 +157,8 @@ li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(v
 .user .list { margin: .75rem 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
 .actions summary { min-height: 2.75rem; padding: .625rem 0; color: var(--error); cursor: pointer; }
-button.yellow { background: #ffd60a; border-color: #ffd60a; color: #15181a; }
-button.red, a.button.red { justify-content: center; background: #c9302c; border-color: #c9302c; color: #fff; }
+button.yellow { background: rgb(255 214 10 / 8%); border-color: #ffd60a; color: #ffd60a; }
+button.red, a.button.red { justify-content: center; background: rgb(255 107 96 / 8%); border-color: #ff6b60; color: #ff6b60; }
 button.danger { background: transparent; border-color: var(--error); color: var(--error); }
 
 .days { position: relative; display: flex; gap: .5rem; margin-bottom: 1rem; padding: .375rem .375rem .5rem 0; overflow-x: auto; scrollbar-width: thin; }
