@@ -236,6 +236,7 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Asserts
     assert "La clase está llena" in before.text
     assert f'name="day" value="{MONDAY}"' in before.text
+    assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in before.text
     assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["pending"]
 
 
