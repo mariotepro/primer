@@ -17,13 +17,15 @@ Aplicación de reserva por adelantado de clases en Aimharder
 Los datos quedan en el volumen `data`.
 
 ## Publicar una versión
+Cambia `VERSION` en `web.py` y la etiqueta en `compose.yaml`; un test comprueba que coinciden. Con esa versión en lugar de `X.Y`:
+
 ```sh
 docker login code.mariote.pro
-docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:1.5 .
-docker push code.mariote.pro/mariote/primer:1.5
+docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:X.Y .
+docker push code.mariote.pro/mariote/primer:X.Y
 ```
 
-Después cambia la etiqueta en `compose.yaml` y en el stack, y vuelve a desplegar.
+Después cambia la etiqueta en el servidor y vuelve a desplegar.
 
 ## Desarrollo
 ```sh

@@ -5,6 +5,7 @@ import logging
 import os
 import zlib
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from threading import Thread
 
 import requests
@@ -31,7 +32,10 @@ from store import Store
 from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+# A test checks that compose.yaml installs this same version.
+VERSION = "1.5"
 PORT = 8000
+STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
 # Color of each class type, as a hue in degrees, chosen so that the current types of the box do not look alike.
 HUES = {
@@ -80,6 +84,16 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
         WATCHER=watcher,
     )
     CSRFProtect(app)
+    # The proxies keep static files for a while, so their address has to change with their content.
+    content = b"".join(file.read_bytes() for file in sorted(STATIC_FOLDER.iterdir()))
+    version = hashlib.sha256(content).hexdigest()[:8]
+
+    @app.url_defaults
+    def add_version(endpoint: str, values: dict) -> None:
+        """Add the version of the static files to their addresses."""
+        if endpoint == "static":
+            values["v"] = version
+
     app.register_blueprint(site)
     return app
 
@@ -176,6 +190,12 @@ def sign_out() -> Response:
     """Close the session on this website."""
     session.clear()
     return redirect(url_for(SIGN_IN))
+
+
+@site.get("/acerca-de")
+def about() -> str:
+    """Show the version and who made the app."""
+    return render_template("about.html", version=VERSION)
 
 
 @site.get("/perfil")

@@ -20,6 +20,7 @@
         <a href="{{ url_for('site.profile') }}">Mi perfil</a>
         {% if g.is_admin %}<a href="{{ url_for('site.panel.users') }}">Usuarios</a>{% endif %}
         <a href="{{ url_for('site.info') }}">Datos que guardamos</a>
+        <a href="{{ url_for('site.about') }}">Acerca de</a>
         <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Cerrar sesión</button></form>
       </nav>
       {% endif %}

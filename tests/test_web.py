@@ -1,8 +1,10 @@
 """Tests of the website, with AimHarder mocked."""
 
 import logging
+import re
 import runpy
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -11,7 +13,7 @@ import requests
 from aimharder import LoginError
 from conftest import ADMIN, box_class
 from watcher import Watcher
-from web import create_app, hue
+from web import VERSION, create_app, hue
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -74,6 +76,27 @@ def test_sign_in_page_is_public(app):
 
     # Asserts
     assert page.status_code == 200
+
+
+def test_the_address_of_static_files_changes_with_their_content(store, watcher, tmp_path):
+    # Data
+    style = tmp_path / "style.css"
+
+    def address():
+        """Return the address of the style sheet in a page, with the current files."""
+        with patch("web.STATIC_FOLDER", tmp_path):
+            page = create_app(store, watcher, "clave").test_client().get(SIGN_IN)
+        return re.search(r"/static/style\.css\?v=\w+", page.text)[0]
+
+    # Invoke method
+    style.write_text("a")
+    first, again = address(), address()
+    style.write_text("b")
+    changed = address()
+
+    # Asserts
+    assert first == again
+    assert changed != first
 
 
 def test_visitors_are_sent_to_sign_in(app):
@@ -175,8 +198,16 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     assert left_after_ana == []
 
 
-@pytest.mark.parametrize(("status", "label"), [("booked", "Reservada"), ("waitlisted", "En lista de espera")])
-def test_booked_classes_are_not_offered_again(app, store, status, label):
+@pytest.mark.parametrize(
+    ("status", "label"),
+    [
+        ("pending", "Pendiente"),
+        ("booked", "Reservada"),
+        ("waitlisted", "En lista de espera"),
+        ("failed", "No reservada"),
+    ],
+)
+def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, store, status, label):
     # Data
     client = browser(app)
     ask(client)
@@ -186,22 +217,27 @@ def test_booked_classes_are_not_offered_again(app, store, status, label):
     page = client.get(HOME, query_string={"dia": MONDAY})
 
     # Asserts
-    assert page.text.count(label) == 2
+    assert page.text.count(f">{label}<") == 2
     assert "Reservar WOD" not in page.text
+    assert ("Quitar WOD" in page.text) == (status == "pending")
+    assert ("Reintentar WOD" in page.text) == (status == "failed")
 
 
-def test_shows_why_a_request_failed_and_offers_it_again(app, store):
+def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Data
     client = browser(app)
     ask(client)
     store.finish(1, "failed", "La clase está llena")
 
     # Invoke method
-    page = client.get(HOME, query_string={"dia": MONDAY})
+    before = client.get(HOME)
+    ask(client)
 
     # Asserts
-    assert "La clase está llena" in page.text
-    assert "Reservar WOD a las 19:00" in page.text
+    assert "La clase está llena" in before.text
+    assert f'name="day" value="{MONDAY}"' in before.text
+    assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in before.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["pending"]
 
 
 def test_pages_are_served_without_asking_aimharder(app, aimharder):
@@ -423,6 +459,19 @@ def test_info_is_public_and_shows_the_menu_to_users(app, signed_in, has_menu):
     # Asserts
     assert "Tu contraseña no se le enseña a nadie" in page.text
     assert ("Cerrar sesión" in page.text) == has_menu
+
+
+def test_about_shows_the_version_that_is_installed(app):
+    # Data
+    client = browser(app)
+    compose = (Path(__file__).parent.parent / "compose.yaml").read_text()
+
+    # Invoke method
+    page = client.get("/acerca-de")
+
+    # Asserts
+    assert f"Versión {VERSION}<" in page.text
+    assert f"/primer:{VERSION}\n" in compose
 
 
 @pytest.mark.parametrize(("typed", "shown"), [(" Ana ", "Ana"), ("A" * 50, "A" * 40), ("", "Sin nombre")])
