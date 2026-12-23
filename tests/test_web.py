@@ -359,7 +359,7 @@ def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, 
     # Asserts
     assert f">{label}<" in schedule.text
     assert f'class="dot {status}"' in schedule.text
-    assert "Programar WOD" not in schedule.text
+    assert not re.search("(Reservar|Programar) WOD", schedule.text)
     assert f">{label}<" in my_classes.text
     for page in (schedule, my_classes):
         assert ("Quitar WOD" in page.text) == (status in ("pending", "failed"))
