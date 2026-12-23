@@ -297,8 +297,7 @@ def test_pages_are_served_without_asking_aimharder(app, aimharder):
 
 def test_first_sign_in_wakes_the_watcher(app, store, watcher):
     # Data
-    with store._transaction() as db:
-        db.execute("DELETE FROM schedule")
+    store.schedules.clear()
 
     # Invoke method
     page = browser(app).get(HOME)
@@ -455,6 +454,21 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
         assert text in page.text
     for text in ("Descargado", "Fallida", "AimHarder no ha respondido bien (503)"):
         assert text in page.text
+
+
+@pytest.mark.parametrize(("seconds", "recorded"), [(59, 0), (60, 60)])
+def test_visits_are_recorded_once_a_minute(app, store, seconds, recorded):
+    # Data
+    client = browser(app)
+    client.get(HOME)
+
+    # Mock methods
+    with patch("web.box_now", return_value=NOW + timedelta(seconds=seconds)):
+        # Invoke method
+        client.get(HOME)
+
+    # Asserts
+    assert store.user(ANA)["last_seen"] == (NOW + timedelta(seconds=recorded)).isoformat()
 
 
 def test_blocked_users_are_out_until_unblocked(app):

@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 from cryptography.fernet import Fernet
 
-from conftest import ADMIN
+from conftest import ADMIN, box_class
 from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENALTY_LASTS, PENDING, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
@@ -134,6 +134,20 @@ def test_databases_of_the_first_version_are_updated(tmp_path):
 
     # Asserts
     assert (user["password"], user["blocked"], user["last_seen"], user["name"]) == ("cifrada", 0, None, "")
+
+
+def test_the_schedule_is_kept_after_a_restart(tmp_path):
+    # Data
+    path, key = str(tmp_path / "primer.db"), Fernet.generate_key().decode()
+    classes = [box_class(CLASS_ID, "07", CLASS_NAME)]
+    Store(path, key, ADMIN).save_schedule(STARTS.date(), classes, STARTS)
+
+    # Invoke method
+    restarted = Store(path, key, ADMIN)
+
+    # Asserts
+    assert restarted.schedule(STARTS.date()) == (classes, STARTS)
+    assert restarted.schedule(STARTS.date() + timedelta(days=1)) is None
 
 
 def test_requests_of_blocked_users_wait(store):

@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% from "request.html" import description, outcome with context %}
 
+{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>{% endblock %}
+
 {% block content %}
 <h1 class="visually-hidden">Reservas</h1>
 
@@ -39,11 +41,6 @@
   </a>
   {% endfor %}
 </nav>
-<script>
-  // Bring the chosen day into view, as the bar always starts at today.
-  const chosenDay = document.querySelector(".days [aria-current]");
-  chosenDay.parentElement.scrollLeft = chosenDay.offsetLeft - (chosenDay.parentElement.clientWidth - chosenDay.offsetWidth) / 2;
-</script>
 
 {% if class_types %}
 <details class="filter">
@@ -57,23 +54,6 @@
     <small>Si no marcas ninguna, se ven todas.</small>
   </form>
 </details>
-<script>
-  // Apply the filter as soon as a type is chosen, without reloading the page, which would close the filter.
-  const filter = document.querySelector(".filter form");
-  let lastChange = Promise.resolve();
-  async function applyFilter() {
-    const answer = await fetch(filter.action, { method: "POST", body: new FormData(filter) });
-    const page = new DOMParser().parseFromString(await answer.text(), "text/html");
-    if (!page.querySelector("#classes")) throw new Error("The answer is not the schedule");
-    for (const part of ["#classes", ".filter summary"]) {
-      document.querySelector(part).replaceWith(page.querySelector(part));
-    }
-  }
-  // One at a time, so that the last choice is the one that stays. After an error, as with a closed session, start again.
-  filter.addEventListener("change", () => {
-    lastChange = lastChange.then(applyFilter).catch(() => location.reload());
-  });
-</script>
 {% endif %}
 {% if updated_at %}<p class="muted">Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
