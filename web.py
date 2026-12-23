@@ -35,7 +35,7 @@ from watcher import DAYS_AHEAD, Watcher, place_status
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.13"
+VERSION = "1.14"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -296,7 +296,7 @@ def schedule() -> str:
     class_types = sorted({c["className"] for d in days for c in upcoming_classes(d)[0]})
     # A chosen type that is no longer in the schedule could not be unselected, so it is ignored.
     chosen_types = set(class_types) & set(session.get(CLASS_TYPES, []))
-    asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
+    asked = own_classes(now)
     return render_template(
         "schedule.html",
         days=days,
@@ -317,7 +317,7 @@ def schedule() -> str:
 def my_classes() -> str:
     """Show the classes that the user has asked for and have not started."""
     now = box_now()
-    asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
+    asked = own_classes(now)
     return render_template(
         "my_classes.html", asked=asked, opens_before=OPENS_BEFORE, state=shown_state(asked, now), now=now
     )
@@ -327,7 +327,7 @@ def my_classes() -> str:
 def changes() -> str:
     """Return the state that the pages would show now, so that they know whether they are out of date."""
     now = box_now()
-    return shown_state(current_app.config["STORE"].user_requests(g.user["id"], since=now), now)
+    return shown_state(own_classes(now), now)
 
 
 @site.post("/filtro")
@@ -463,6 +463,15 @@ def go_back() -> Response:
     """Return to the page of the button: the schedule sends the day that it was showing."""
     day = request.values.get("dia")
     return redirect(url_for(SCHEDULE, dia=day) if day else url_for(MY_CLASSES))
+
+
+def own_classes(now: datetime) -> list[dict]:
+    """Return the user's upcoming classes, telling which ones are being booked at this moment."""
+    asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
+    return [
+        {**r, "trying": r["status"] == PENDING and now >= (r["retry_at"] or r["starts_at"] - OPENS_BEFORE)}
+        for r in asked
+    ]
 
 
 def own_place(request_id: int) -> dict | None:
