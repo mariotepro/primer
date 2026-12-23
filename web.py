@@ -27,14 +27,15 @@ from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError
 from werkzeug.wrappers import Response
 
-from aimharder import AimHarder, LoginError, start_time
+from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, start_time
 from booker import OPENS_BEFORE, Booker, box_now
+from booker import sign_in as open_session
 from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
-from watcher import DAYS_AHEAD, Watcher
+from watcher import DAYS_AHEAD, Watcher, place_status
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.12"
+VERSION = "1.13"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -66,6 +67,7 @@ SIGN_IN_PAGE = "sign_in.html"
 PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
 USERS = "site.panel.users"
 
+LATE = "Ya ha pasado el límite para cancelar. Si cancelas, pierdes la clase igualmente."
 BLOCKED = "Tu cuenta está bloqueada. Habla con el administrador."
 
 LOGGER = logging.getLogger(__name__)
@@ -86,6 +88,9 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=True,
         PERMANENT_SESSION_LIFETIME=timedelta(days=365),
+        # The pages ask for changes all the time, and an answer on its way would bring back the cookie from before
+        # choosing another filter or account.
+        SESSION_REFRESH_EACH_REQUEST=False,
         # The form tokens last as long as the session, so a page left open keeps working.
         WTF_CSRF_TIME_LIMIT=None,
         STORE=store,
@@ -177,6 +182,7 @@ def require_admin() -> None:
 
 @site.errorhandler(requests.RequestException)
 @site.errorhandler(ConnectionError)
+@site.errorhandler(SessionExpired)
 def aimharder_down(error: Exception) -> tuple[str, int]:
     """Explain that AimHarder is not answering."""
     LOGGER.warning("AimHarder is not answering: %s", type(error).__name__)
@@ -227,9 +233,8 @@ def submit_sign_in() -> Response | tuple[str, int]:
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.forbidden
     user_id = store.save_user(username, password)
     watcher.rejected.discard(user_id)
-    if store.schedule(box_now().date()) is None:
-        # The first user does not have to wait for the next turn.
-        watcher.wake.set()
+    # Their places in AimHarder are read now, instead of waiting for the next turn.
+    watcher.wake.set()
     session.permanent = True
     use_account(username)
     return redirect(url_for(SCHEDULE))
@@ -303,6 +308,7 @@ def schedule() -> str:
         day_statuses=day_statuses(asked),
         asked_by_class={(r["class_id"], r["starts_at"]): r for r in asked},
         opens_before=OPENS_BEFORE,
+        state=shown_state(asked, now),
         now=now,
     )
 
@@ -312,7 +318,16 @@ def my_classes() -> str:
     """Show the classes that the user has asked for and have not started."""
     now = box_now()
     asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
-    return render_template("my_classes.html", asked=asked, opens_before=OPENS_BEFORE, now=now)
+    return render_template(
+        "my_classes.html", asked=asked, opens_before=OPENS_BEFORE, state=shown_state(asked, now), now=now
+    )
+
+
+@site.get("/cambios")
+def changes() -> str:
+    """Return the state that the pages would show now, so that they know whether they are out of date."""
+    now = box_now()
+    return shown_state(current_app.config["STORE"].user_requests(g.user["id"], since=now), now)
 
 
 @site.post("/filtro")
@@ -333,14 +348,56 @@ def add_request() -> Response:
         current_app.config["STORE"].add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
     else:
         flash("Esa clase ya no está disponible.")
-    return redirect(url_for(MY_CLASSES) if "retry" in request.form else url_for(SCHEDULE, dia=day))
+    return go_back()
 
 
 @site.post("/reservas/<int:request_id>/quitar")
 def remove_request(request_id: int) -> Response:
     """Drop a request that has no place in AimHarder."""
     current_app.config["STORE"].remove_request(g.user["id"], request_id)
-    return redirect(url_for(MY_CLASSES))
+    return go_back()
+
+
+@site.get("/reservas/<int:request_id>/cancelar")
+def confirm_cancel(request_id: int) -> str | Response:
+    """Ask before giving up a place."""
+    place = own_place(request_id)
+    return ask_to_cancel(place) if place else no_place()
+
+
+@site.post("/reservas/<int:request_id>/cancelar")
+def cancel_place(request_id: int) -> str | Response:
+    """Give up a place in AimHarder. If the user would lose the credit, ask again first."""
+    place = own_place(request_id)
+    if not place:
+        return no_place()
+    store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
+    try:
+        client = open_session(store, g.user["username"], g.user["password"])
+    except LoginError as error:
+        LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+        flash(str(error))
+        return go_back()
+    # The place may have changed since it was read, and AimHarder needs its own number of the booking.
+    classes = client.classes(place["starts_at"].date())
+    item = next((c for c in classes if c["id"] == place["class_id"] and place_status(c)), None)
+    if not item:
+        watcher.wake.set()
+        return no_place()
+    answer = client.cancel(item["idres"], accept_loss="accept_loss" in request.form)
+    state = answer.get("cancelState")
+    LOGGER.info("Request %s: cancelState %s", request_id, state)
+    if state == TOO_LATE:
+        return ask_to_cancel(place, answer.get("limitMssg") or LATE)
+    if state == CANCELLED:
+        store.delete_cancelled(g.user["id"], request_id)
+        # The watcher may have read the place just before, so it has to look again.
+        watcher.wake.set()
+        flash("Clase cancelada en AimHarder.")
+    else:
+        flash(answer.get("errorMssg") or "AimHarder no ha dejado cancelar la clase.")
+    return go_back()
 
 
 @panel.get("/")
@@ -400,6 +457,36 @@ def delete_user(user_id: int) -> Response:
 
 
 site.register_blueprint(panel)
+
+
+def go_back() -> Response:
+    """Return to the page of the button: the schedule sends the day that it was showing."""
+    day = request.values.get("dia")
+    return redirect(url_for(SCHEDULE, dia=day) if day else url_for(MY_CLASSES))
+
+
+def own_place(request_id: int) -> dict | None:
+    """Return a class in which the user has a place or is waiting for one, or None if it is not one of those."""
+    asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+    return next((r for r in asked if r["id"] == request_id and r["status"] in (BOOKED, WAITLISTED)), None)
+
+
+def no_place() -> Response:
+    """Explain that there is nothing to cancel."""
+    flash("Ya no tienes plaza en esa clase.")
+    return go_back()
+
+
+def ask_to_cancel(place: dict, warning: str = "") -> str:
+    """Show the page that confirms the cancellation. With a warning, the user accepts it by confirming."""
+    return render_template("cancel.html", item=place, warning=warning, opens_before=OPENS_BEFORE, now=box_now())
+
+
+def shown_state(asked: list[dict], now: datetime) -> str:
+    """Sum up the user's classes and when the schedule was read, to notice when any of them changes."""
+    # The last day is the last one to be saved, so when it changes the others are ready.
+    _, updated_at = current_app.config["STORE"].schedule(now.date() + timedelta(days=DAYS_AHEAD)) or ([], None)
+    return hashlib.sha256(repr((g.user["id"], asked, updated_at)).encode()).hexdigest()[:16]
 
 
 def day_statuses(asked: list[dict]) -> dict[date, str]:

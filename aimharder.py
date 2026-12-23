@@ -19,6 +19,10 @@ WAITLISTED = 0
 FULL = -1
 TOO_EARLY = -4
 
+# cancelState values, also from the website.
+CANCELLED = 1
+TOO_LATE = 2
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -96,10 +100,12 @@ class AimHarder:
         data = {"id": class_id, "day": day.strftime(DAY_FORMAT), "insist": 0, "familyId": ""}
         return self._request(POST, "book", data=data)
 
-    def cancel(self, booking_id: int) -> dict:
-        """Cancel a booking and return the answer, whose cancelState tells the result."""
-        # late=0: when it is too late to cancel for free, AimHarder warns instead of taking the credit.
-        data = {"id": booking_id, "late": 0, "familyId": ""}
+    def cancel(self, booking_id: int, accept_loss: bool) -> dict:
+        """Give up a place and return the answer, whose cancelState tells the result.
+
+        When it is too late to cancel for free, AimHarder only does it if the loss of the credit is accepted.
+        """
+        data = {"id": booking_id, "late": int(accept_loss), "familyId": ""}
         return self._request(POST, "cancelBook", data=data)
 
     def _request(self, method: str, action: str, **kwargs) -> dict:

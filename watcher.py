@@ -1,18 +1,22 @@
-"""Keeps the shared schedule up to date and checks that the bookings are still in place."""
+"""Keeps the shared schedule and the places of every user up to date."""
 
 import logging
 import time
-from datetime import timedelta
+from datetime import date, datetime, timedelta
+from datetime import time as clock
 from threading import Event
 
 import requests
 
-from aimharder import AimHarder, LoginError, SessionExpired, explain, start_time
+from aimharder import LoginError, SessionExpired, explain, start_time
 from booker import RESULTS, box_now, sign_in
 from store import DOWNLOADED, FAILED, PENDING, Store, UserRequest
 
 DAYS_AHEAD = 15
-REFRESH_SECONDS = 30 * 60
+REFRESH_EVERY = timedelta(minutes=30)
+# At night AimHarder is only read when something happens here, like a booking or a sign-in.
+NIGHT_STARTS = clock(21, 0)
+NIGHT_ENDS = clock(6, 30)
 # Lets AimHarder settle after a booking, and joins classes that open together in one check.
 SETTLE_SECONDS = 5
 # What is common to all users: bookState is left out because it belongs to who asks.
@@ -23,6 +27,19 @@ LOST = "Ya no tienes plaza en AimHarder"
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
+
+
+def place_status(item: dict) -> str | None:
+    """Return the status of the place that a user has in a class, or None if they have no place or it is cancelled."""
+    return RESULTS.get(item["bookState"]) if item["cancelledId"] is None else None
+
+
+def next_turn(now: datetime) -> datetime:
+    """Return when to read AimHarder again, leaving the turns of the night for the morning."""
+    turn = now + REFRESH_EVERY
+    if turn.time() >= NIGHT_STARTS:
+        return datetime.combine(turn.date() + timedelta(days=1), NIGHT_ENDS)
+    return max(turn, datetime.combine(turn.date(), NIGHT_ENDS))
 
 
 class Watcher:
@@ -44,31 +61,34 @@ class Watcher:
             except Exception as error:
                 LOGGER.warning("Could not refresh: %s", error)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
-            self.wake.wait(REFRESH_SECONDS)
+            now = box_now()
+            self.wake.wait((next_turn(now) - now).total_seconds())
             self.wake.clear()
             time.sleep(SETTLE_SECONDS)
 
     def refresh(self) -> None:
-        """Update the schedule with the first user that can sign in, and check the requests of everyone."""
+        """Update the schedule with the first user that can sign in, and the places of everyone."""
         active = self.store.active_requests(since=box_now())
         schedule_saved = False
         for user in (u for u in self.store.users() if not u["blocked"]):
-            mine = [r for r in active if r.user_id == user["id"]]
-            if schedule_saved and not mine:
-                continue
-            schedule_saved = self._check_user(user, mine, schedule_saved)
+            placed = [r for r in active if r.user_id == user["id"] and r.status != PENDING]
+            schedule_saved = self._check_user(user, placed, schedule_saved)
         self._drop_changed([r for r in active if r.status == PENDING])
 
-    def _check_user(self, user: dict, mine: list[UserRequest], schedule_saved: bool) -> bool:
-        """Check the requests of a user, saving the schedule first if needed. Return whether it is saved."""
+    def _check_user(self, user: dict, placed: list[UserRequest], schedule_saved: bool) -> bool:
+        """Check the places of a user, saving the schedule first if needed. Return whether it is saved."""
         try:
             client = sign_in(self.store, user["username"], user["password"])
             self.rejected.discard(user["id"])
+            today = box_now().date()
+            # One more day than the website shows, so that it is ready at midnight.
+            days = [today + timedelta(days=offset) for offset in range(DAYS_AHEAD + 1)]
+            classes_by_day = {day: client.classes(day) for day in days}
             if not schedule_saved:
-                self._save_schedule(client)
+                self._save_schedule(classes_by_day)
                 schedule_saved = True
                 self.store.log_download(box_now(), user["username"], DOWNLOADED, "")
-            self._check_bookings(client, [r for r in mine if r.status != PENDING])
+            self._check_places(user["username"], classes_by_day, placed)
         except (LoginError, SessionExpired, requests.RequestException, ConnectionError) as error:
             LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)
             LOGGER.debug(STACK_TRACE, exc_info=True)
@@ -85,28 +105,40 @@ class Watcher:
         if current and current["password"] == user["password"]:
             self.rejected.add(user["id"])
 
-    def _save_schedule(self, client: AimHarder) -> None:
-        """Store the days shown on the website and one more, so that it is ready at midnight."""
+    def _save_schedule(self, classes_by_day: dict[date, list[dict]]) -> None:
+        """Store the classes of each day, without what belongs to the user who read them."""
         now = box_now()
-        for offset in range(DAYS_AHEAD + 1):
-            day = now.date() + timedelta(days=offset)
-            classes = [{field: c[field] for field in SHARED_FIELDS} for c in client.classes(day)]
-            self.store.save_schedule(day, classes, now)
+        for day, classes in classes_by_day.items():
+            self.store.save_schedule(day, [{field: c[field] for field in SHARED_FIELDS} for c in classes], now)
         LOGGER.debug("Schedule saved")
 
-    def _check_bookings(self, client: AimHarder, bookings: list[UserRequest]) -> None:
-        """Record the places that the user has lost, or has got from the waiting list."""
-        for day in sorted({r.starts_at.date() for r in bookings}):
-            classes = client.classes(day)
-            cancelled = {c["id"] for c in classes if c["cancelledId"] is not None}
-            states = {c["id"]: c["bookState"] for c in classes if c["id"] not in cancelled}
+    def _check_places(self, username: str, classes_by_day: dict[date, list[dict]], placed: list[UserRequest]) -> None:
+        """Record the places that the user has in AimHarder, also those got without this app, and the lost ones."""
+        found = {(c["id"], start_time(c, day)): c for day, classes in classes_by_day.items() for c in classes}
+        now = box_now()
+        for (class_id, starts_at), item in found.items():
+            status = place_status(item)
+            if status and starts_at > now:
+                self.store.record_place(username, class_id, item["className"], starts_at, status)
+        for request in placed:
             # An empty day is more likely a failed answer than every class being cancelled.
-            for request in (r for r in bookings if classes and r.starts_at.date() == day):
-                status = RESULTS.get(states.get(request.class_id), FAILED)
-                if status != request.status:
-                    LOGGER.info("Request %s: %s -> %s", request.id, request.status, status)
-                    reason = CHANGED if request.class_id in cancelled else LOST
-                    self.store.change_status(request, status, reason if status == FAILED else "")
+            if classes_by_day.get(request.starts_at.date()):
+                self._check_place(request, found)
+
+    def _check_place(self, request: UserRequest, found: dict[tuple[int, datetime], dict]) -> None:
+        """Record that a place has been lost, if it has."""
+        item = found.get((request.class_id, request.starts_at))
+        if item and place_status(item):
+            return
+        LOGGER.info("Request %s: the place is lost", request.id)
+        cancelled = item is not None and item["cancelledId"] is not None
+        if request.imported and not cancelled:
+            # The user left the class in AimHarder, or it is now recorded at another time.
+            self.store.forget_place(request)
+            return
+        day = request.starts_at.date()
+        moved = item is None and any(key[0] == request.class_id and key[1].date() == day for key in found)
+        self.store.change_status(request, FAILED, CHANGED if cancelled or moved else LOST)
 
     def _drop_changed(self, pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""

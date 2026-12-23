@@ -6,6 +6,7 @@ from cryptography.fernet import Fernet
 from store import Store
 
 ADMIN = "admin@box.es"
+BOOKING_ID = 77
 
 
 @pytest.fixture
@@ -26,5 +27,6 @@ def box_class(class_id, hour, name, cancelled_id=None, book_state=None):
         "ocupation": 0,
         "limit": 18,
         "bookState": book_state,
+        "idres": None if book_state is None else BOOKING_ID,
         "cancelledId": cancelled_id,
     }

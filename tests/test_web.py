@@ -10,11 +10,11 @@ from unittest.mock import patch
 import pytest
 import requests
 
-from aimharder import LoginError
-from conftest import ADMIN, box_class
+from aimharder import LoginError, SessionExpired
+from conftest import ADMIN, BOOKING_ID, box_class
 from store import PENALTY_LASTS
-from watcher import Watcher
-from web import VERSION, create_app, day_statuses, hue
+from watcher import DAYS_AHEAD, Watcher
+from web import LATE, VERSION, create_app, day_statuses, hue
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -24,9 +24,11 @@ LUIS = "luis@box.es"
 OPEN_ID, WOD_ID, CANCELLED_ID = 1, 2, 3
 HOME = "/"
 MY_CLASSES = "/mis-clases"
+CHANGES = "/cambios"
 SIGN_IN = "/entrar"
 ACCOUNT = "/cuenta"
 REQUESTS = "/reservas"
+CANCEL = "/reservas/1/cancelar"
 PANEL = "/admin/"
 LOG = "/admin/registro"
 INFO = "/info"
@@ -201,7 +203,7 @@ def test_opens_a_second_account_and_changes_between_them(app, store):
     assert f"Cerrar sesión de {LUIS}" in page_of_luis.text
     assert "Cerrar sesión de Ana López" in page_of_ana.text
     # Each one only has their own classes.
-    assert "Todavía no has pedido ninguna clase" in page_of_ana.text
+    assert "No tienes ninguna clase" in page_of_ana.text
     assert len(store.user_requests(2, since=NOW)) == 1
 
 
@@ -329,7 +331,7 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     left_after_ana = store.user_requests(1, since=NOW)
 
     # Asserts
-    assert "Todavía no has pedido ninguna clase" in page.text
+    assert "No tienes ninguna clase" in page.text
     assert len(left_after_luis) == 1
     assert left_after_ana == []
 
@@ -358,8 +360,10 @@ def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, 
     assert f'class="dot {status}"' in schedule.text
     assert "Reservar WOD" not in schedule.text
     assert f">{label}<" in my_classes.text
-    assert ("Quitar WOD" in my_classes.text) == (status in ("pending", "failed"))
-    assert ("Reintentar WOD" in my_classes.text) == (status == "failed")
+    for page in (schedule, my_classes):
+        assert ("Quitar WOD" in page.text) == (status in ("pending", "failed"))
+        assert ("Reintentar WOD" in page.text) == (status == "failed")
+        assert ("Cancelar WOD" in page.text) == (status in ("booked", "waitlisted"))
 
 
 @pytest.mark.parametrize(
@@ -391,7 +395,7 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Invoke method
     schedule = client.get(HOME, query_string={"dia": MONDAY})
     page = client.get(MY_CLASSES)
-    answer = client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID, "retry": "1"})
+    answer = client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID})
 
     # Asserts
     assert "La clase está llena" in schedule.text
@@ -428,6 +432,140 @@ def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_remo
     assert store.user_requests(1, since=NOW) == []
 
 
+@pytest.fixture
+def box():
+    """Session of the user in AimHarder, where they have a place in the class of Monday."""
+    with patch("web.open_session") as open_session:
+        session = open_session.return_value
+        session.classes.return_value = [box_class(WOD_ID, "19", "WOD", book_state=1)]
+        session.cancel.return_value = {"cancelState": 1}
+        yield open_session
+
+
+def booked(app, store):
+    """Browser of a user with a place."""
+    client = browser(app)
+    ask(client)
+    store.finish(1, "booked")
+    return client
+
+
+@pytest.mark.parametrize(("query", "back"), [({"dia": MONDAY}, f"/?dia={MONDAY}"), ({}, MY_CLASSES)])
+def test_cancels_a_place_after_confirming(app, store, watcher, box, query, back):
+    # Data
+    client = booked(app, store)
+    watcher.wake.clear()
+
+    # Invoke method
+    question = client.get(CANCEL, query_string=query)
+    before = store.user_requests(1, since=NOW)
+    answer = client.post(CANCEL, query_string=query)
+
+    # Asserts
+    assert "¿Cancelar esta clase?" in question.text
+    assert f'href="{back}"' in question.text
+    assert len(before) == 1
+    assert answer.location == back
+    box.return_value.cancel.assert_called_once_with(BOOKING_ID, accept_loss=False)
+    assert store.user_requests(1, since=NOW) == []
+    assert watcher.wake.is_set()
+
+
+@pytest.mark.parametrize(("message", "shown"), [("Límite del mes", "Límite del mes"), (None, LATE)])
+def test_a_late_cancellation_is_only_made_if_the_loss_is_accepted(app, store, box, message, shown):
+    # Data
+    client = booked(app, store)
+
+    # Mock methods
+    box.return_value.cancel.side_effect = [{"cancelState": 2, "limitMssg": message}, {"cancelState": 1}]
+
+    # Invoke method
+    warning = client.post(CANCEL)
+    after_warning = store.user_requests(1, since=NOW)
+    client.post(CANCEL, data={"accept_loss": "1"})
+
+    # Asserts
+    assert shown in warning.text
+    assert 'name="accept_loss"' in warning.text
+    assert [r["status"] for r in after_warning] == ["booked"]
+    assert box.return_value.cancel.call_args.kwargs == {"accept_loss": True}
+    assert store.user_requests(1, since=NOW) == []
+
+
+@pytest.mark.parametrize(
+    ("answer", "shown"),
+    [
+        ({"cancelState": 3, "errorMssg": "No se puede"}, "No se puede"),
+        ({}, "AimHarder no ha dejado cancelar la clase"),
+    ],
+)
+def test_a_rejected_cancellation_keeps_the_place(app, store, box, answer, shown):
+    # Data
+    client = booked(app, store)
+
+    # Mock methods
+    box.return_value.cancel.return_value = answer
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert shown in page.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["booked"]
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [(LoginError("Contraseña incorrecta"), "Contraseña incorrecta"), (SessionExpired(), "AimHarder no responde")],
+)
+def test_nothing_is_cancelled_without_a_session_in_aimharder(app, store, box, error, shown):
+    # Data
+    client = booked(app, store)
+
+    # Mock methods
+    box.side_effect = error
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert shown in page.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["booked"]
+
+
+def test_a_place_already_lost_in_aimharder_is_not_cancelled(app, store, watcher, box):
+    # Data
+    client = booked(app, store)
+    watcher.wake.clear()
+
+    # Mock methods
+    box.return_value.classes.return_value = [box_class(WOD_ID, "19", "WOD")]
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert "Ya no tienes plaza en esa clase" in page.text
+    box.return_value.cancel.assert_not_called()
+    assert watcher.wake.is_set()
+
+
+@pytest.mark.parametrize(("username", "status"), [(ANA, "pending"), (LUIS, "booked")])
+def test_only_own_places_can_be_cancelled(app, store, box, username, status):
+    # Data
+    ask(browser(app))
+    store.finish(1, status)
+    client = browser(app, username)
+
+    # Invoke method
+    answers = [client.get(CANCEL), client.post(CANCEL)]
+
+    # Asserts
+    assert [a.location for a in answers] == [MY_CLASSES, MY_CLASSES]
+    box.assert_not_called()
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == [status]
+
+
 def test_pages_are_served_without_asking_aimharder(app, aimharder):
     # Data
     client = browser(app)
@@ -440,7 +578,45 @@ def test_pages_are_served_without_asking_aimharder(app, aimharder):
     aimharder.return_value.classes.assert_not_called()
 
 
-def test_first_sign_in_wakes_the_watcher(app, store, watcher):
+def test_signing_in_wakes_the_watcher(app, watcher):
+    # Invoke method
+    browser(app)
+
+    # Asserts
+    assert watcher.wake.is_set()
+
+
+@pytest.mark.parametrize("page", [HOME, MY_CLASSES])
+def test_the_pages_know_when_something_has_changed(app, store, page):
+    # Data
+    client = browser(app)
+    ask(client)
+    shown = re.search('data-state="([^"]+)"', client.get(page).text)[1]
+
+    # Invoke method
+    same = client.get(CHANGES).text
+    store.finish(1, "booked")
+    after_booking = client.get(CHANGES).text
+    store.save_schedule(NOW.date() + timedelta(days=DAYS_AHEAD), [], NOW)
+    after_reading_the_schedule = client.get(CHANGES).text
+
+    # Asserts
+    assert same == shown
+    assert len({shown, after_booking, after_reading_the_schedule}) == 3
+
+
+def test_asking_for_changes_does_not_send_the_cookie_again(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    answer = client.get(CHANGES)
+
+    # Asserts
+    assert "Set-Cookie" not in answer.headers
+
+
+def test_explains_that_there_is_no_schedule_yet(app, store):
     # Data
     store.schedules.clear()
 
@@ -448,16 +624,7 @@ def test_first_sign_in_wakes_the_watcher(app, store, watcher):
     page = browser(app).get(HOME)
 
     # Asserts
-    assert watcher.wake.is_set()
     assert "El horario tarda unos segundos en cargarse" in page.text
-
-
-def test_sign_in_does_not_wake_the_watcher_when_there_is_a_schedule(app, watcher):
-    # Invoke method
-    browser(app)
-
-    # Asserts
-    assert not watcher.wake.is_set()
 
 
 def test_rejected_stored_password_asks_to_sign_in_again(app, watcher):
