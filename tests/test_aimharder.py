@@ -90,7 +90,8 @@ def test_session_errors_do_not_show_the_token(http, outcome):
     [
         ("classes", (DAY,), "GET", "bookings", {"params": {"day": "20270107", "box": BOX_ID}}),
         ("book", (7, DAY), "POST", "book", {"data": {"id": 7, "day": "20270107", "insist": 0, "familyId": ""}}),
-        ("cancel", (9,), "POST", "cancelBook", {"data": {"id": 9, "late": 0, "familyId": ""}}),
+        ("cancel", (9, False), "POST", "cancelBook", {"data": {"id": 9, "late": 0, "familyId": ""}}),
+        ("cancel", (9, True), "POST", "cancelBook", {"data": {"id": 9, "late": 1, "familyId": ""}}),
     ],
 )
 def test_calls_to_the_box(http, method, arguments, verb, path, sent):

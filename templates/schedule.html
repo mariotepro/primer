@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "request.html" import outcome with context %}
+{% from "request.html" import choices, outcome with context %}
 
 {% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>
 <script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
@@ -42,8 +42,8 @@
       <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} plazas</small>
       {% if mine %}{{ outcome(mine) }}{% endif %}
     </div>
-    {% if not mine %}
-    <form method="post" action="{{ url_for('site.add_request') }}">
+    {% if mine %}{{ choices(mine, day) }}{% else %}
+    <form method="post" action="{{ url_for('site.add_request', dia=day) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="day" value="{{ day }}">
       <button name="class_id" value="{{ item.id }}" aria-label="Reservar {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">Reservar</button>

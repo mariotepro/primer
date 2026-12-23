@@ -231,6 +231,11 @@ class Store:
                 (request_id, user_id, PENDING, FAILED),
             )
 
+    def delete_cancelled(self, user_id: int, request_id: int) -> None:
+        """Delete a request whose place has been cancelled in AimHarder, only if it belongs to the user."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM requests WHERE id = ? AND user_id = ?", (request_id, user_id))
+
     def pending(self, until: datetime, now: datetime) -> list[Request]:
         """Return pending requests for classes starting up to a moment: the admin's first, then in order of arrival.
 

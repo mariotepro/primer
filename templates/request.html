@@ -10,6 +10,27 @@
 {% endif %}
 {% endmacro %}
 
+{% macro choices(item, day=None) %}
+<div class="choices">
+  {% set moment = item.class_name ~ " del " ~ item.starts_at.strftime("%d/%m a las %H:%M") %}
+  {% if item.status in ("booked", "waitlisted") %}
+  <a class="button red" href="{{ url_for('site.confirm_cancel', request_id=item.id, dia=day) }}" aria-label="Cancelar {{ moment }}">Cancelar</a>
+  {% else %}
+  {% if item.status == "failed" or (item.retry_at and item.retry_at > now) %}
+  <form method="post" action="{{ url_for('site.add_request', dia=day) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="day" value="{{ item.starts_at.date() }}">
+    <button class="yellow" name="class_id" value="{{ item.class_id }}" aria-label="Reintentar {{ moment }}">Reintentar</button>
+  </form>
+  {% endif %}
+  <form method="post" action="{{ url_for('site.remove_request', request_id=item.id, dia=day) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="red" aria-label="Quitar {{ moment }}">Quitar</button>
+  </form>
+  {% endif %}
+</div>
+{% endmacro %}
+
 {% macro description(item) %}
 <div>
   {{ item.starts_at | weekday }} {{ item.starts_at.strftime("%d/%m · %H:%M") }}
