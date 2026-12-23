@@ -172,6 +172,8 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 .filter label { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; cursor: pointer; }
 .filter input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: hsl(var(--hue) 75% 60%); }
 
+.forgotten { text-align: center; }
+.forgotten a { display: flex; justify-content: center; align-items: center; min-height: 2.75rem; }
 .about, .privacy { margin-top: 3rem; text-align: center; }
 
 .password { margin: 1.5rem 0; padding: 1rem; border: 3px solid var(--accent); border-radius: .75rem; background: var(--surface); }

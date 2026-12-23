@@ -80,6 +80,7 @@ def test_sign_in_page_is_public(app):
     # Asserts
     assert page.status_code == 200
     assert f'href="{INFO}"' in page.text
+    assert 'href="https://aimharder.com/login"' in page.text
 
 
 def test_the_app_can_be_installed_without_signing_in(app):
