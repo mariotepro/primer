@@ -340,7 +340,7 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
 @pytest.mark.parametrize(
     ("status", "label"),
     [
-        ("pending", "Pendiente"),
+        ("pending", "Programada"),
         ("booked", "Reservada"),
         ("waitlisted", "En lista de espera"),
         ("failed", "No reservada"),
@@ -359,7 +359,7 @@ def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, 
     # Asserts
     assert f">{label}<" in schedule.text
     assert f'class="dot {status}"' in schedule.text
-    assert "Reservar WOD" not in schedule.text
+    assert not re.search("(Reservar|Programar) WOD", schedule.text)
     assert f">{label}<" in my_classes.text
     for page in (schedule, my_classes):
         assert ("Quitar WOD" in page.text) == (status in ("pending", "failed"))
@@ -895,7 +895,7 @@ def test_the_filter_is_remembered_until_it_is_removed(app):
     def offered(*class_types):
         """Send the filter and return whether OPEN and WOD are offered."""
         page = client.post("/filtro", data={"day": MONDAY, "class_type": list(class_types)}, follow_redirects=True)
-        return "Reservar OPEN" in page.text, "Reservar WOD" in page.text
+        return "Programar OPEN" in page.text, "Programar WOD" in page.text
 
     # Invoke method
     only_wod = offered("WOD")
@@ -906,7 +906,7 @@ def test_the_filter_is_remembered_until_it_is_removed(app):
     # Asserts
     assert only_wod == (False, True)
     assert "Filtrar: WOD" in next_visit.text
-    assert "Reservar OPEN" not in next_visit.text
+    assert "Programar OPEN" not in next_visit.text
     assert (both, everything) == ((True, True), (True, True))
 
 
@@ -918,7 +918,7 @@ def test_a_chosen_type_that_disappears_is_ignored(app):
     page = client.post("/filtro", data={"day": MONDAY, "class_type": "YOGA"}, follow_redirects=True)
 
     # Asserts
-    assert "Reservar OPEN" in page.text
+    assert "Programar OPEN" in page.text
 
 
 def test_class_types_have_their_own_color():
@@ -1004,3 +1004,41 @@ def test_the_page_notices_that_a_class_starts_being_booked(app, store):
 
     # Asserts
     assert after != before
+
+
+@pytest.mark.parametrize(
+    ("now", "action"),
+    [
+        (STARTS - OPENS_BEFORE, "Reservar"),
+        (STARTS - OPENS_BEFORE - timedelta(seconds=1), "Programar"),
+    ],
+    ids=["open", "not open yet"],
+)
+def test_the_button_tells_whether_the_class_is_open(app, now, action):
+    # Data
+    client = browser(app)
+
+    # Mock methods
+    with patch("web.box_now", return_value=now):
+        # Invoke method
+        page = client.get(HOME, query_string={"dia": MONDAY}).text
+
+    # Asserts
+    assert re.findall("(Reservar|Programar) WOD", page) == [action]
+    assert ('class="later" name="class_id" value="2"' in page) == (action == "Programar")
+
+
+def test_the_page_notices_that_a_class_opens_although_nobody_asked_for_it(app):
+    # Data
+    client = browser(app)
+
+    # Mock methods
+    with patch("web.box_now") as clock:
+        # Invoke method
+        states = []
+        for seconds in (-2, -1, 0):
+            clock.return_value = STARTS - OPENS_BEFORE + timedelta(seconds=seconds)
+            states.append(client.get(CHANGES).text)
+
+    # Asserts
+    assert states[0] == states[1] != states[2]

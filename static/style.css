@@ -174,9 +174,12 @@ li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(v
 .user .list { margin: .75rem 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
 .actions summary { min-height: 2.75rem; padding: .625rem 0; color: var(--error); cursor: pointer; }
-button.yellow, button.red, a.button.red { justify-content: center; background: color-mix(in srgb, currentcolor 8%, transparent); border-color: currentcolor; }
-button.yellow { color: #ffd60a; }
-button.red, a.button.red { color: #ff8077; }
+/* What is done right now is solid. What is for later, or only changes what Prímer will do, has just the edge. */
+button.cancel, a.button.cancel { justify-content: center; background: #c9302c; border-color: #c9302c; color: #fff; }
+button.later, button.retry, button.remove { background: color-mix(in srgb, currentcolor 8%, transparent); border-color: currentcolor; }
+button.later { color: var(--accent); }
+button.retry { color: #ffd60a; }
+button.remove { color: #ff8077; }
 button.danger { background: transparent; border-color: var(--error); color: var(--error); }
 
 .days { position: relative; display: flex; gap: .5rem; margin-bottom: 1rem; padding: .375rem .375rem .5rem 0; overflow-x: auto; scrollbar-width: thin; }

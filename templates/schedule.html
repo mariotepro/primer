@@ -4,7 +4,7 @@
 {% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>
 <script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
 
-{% set day_labels = {"failed": "Hay algún problema", "pending": "Hay algo pendiente", "waitlisted": "En lista de espera", "booked": "Todo reservado"} %}
+{% set day_labels = {"failed": "Hay algún problema", "pending": "Hay algo programado", "waitlisted": "En lista de espera", "booked": "Todo reservado"} %}
 
 {% block content %}
 <h1>Horario</h1>
@@ -46,7 +46,8 @@
     <form method="post" action="{{ url_for('site.add_request', dia=day) }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="day" value="{{ day }}">
-      <button name="class_id" value="{{ item.id }}" aria-label="Reservar {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">Reservar</button>
+      {% set action = "Programar" if item.starts_at - opens_before > now else "Reservar" %}
+      <button {% if action == "Programar" %}class="later"{% endif %} name="class_id" value="{{ item.id }}" aria-label="{{ action }} {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">{{ action }}</button>
     </form>
     {% endif %}
   </li>

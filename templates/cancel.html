@@ -9,7 +9,7 @@
   {% else %}<p>Se cancela en AimHarder y otra persona puede quedarse con tu sitio.</p>{% endif %}
   <form class="actions" method="post" action="{{ url_for('site.cancel_place', request_id=item.id, dia=request.args.dia) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="red" {% if warning %}name="accept_loss" value="1"{% endif %}>{{ "Cancelar de todas formas" if warning else "Sí, cancelar" }}</button>
+    <button class="cancel" {% if warning %}name="accept_loss" value="1"{% endif %}>{{ "Cancelar de todas formas" if warning else "Sí, cancelar" }}</button>
     <a class="button secondary" href="{{ url_for('site.schedule', dia=request.args.dia) if request.args.dia else url_for('site.my_classes') }}">No, volver</a>
   </form>
 </div>
