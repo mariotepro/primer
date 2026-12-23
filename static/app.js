@@ -22,15 +22,17 @@ async function readSchedule(answer) {
   return page;
 }
 
-/** Download the other days one by one, until the filter changes and they are no longer valid. */
+/** Download the other days one by one, until one fails or the filter changes and they are no longer valid. */
 async function downloadDays() {
   const current = pages;
   for (const link of document.querySelectorAll(".days a:not([aria-current])")) {
     if (pages !== current) return;
-    // If it fails, choosing the day will tell.
-    await download(link.href).catch(() => {});
+    await download(link.href);
   }
 }
+
+/** Nothing to do if a day could not be downloaded in advance: choosing it loads the page again. */
+function ignoreFailure() {}
 
 /** Show a day, keeping the bar of days and the filter as they were. */
 async function showDay(address) {
@@ -41,10 +43,10 @@ async function showDay(address) {
   if (wantedDay !== address) return;
   const main = document.importNode(page.querySelector("main"), true);
   const position = document.querySelector(".days").scrollLeft;
-  const filterIsOpen = document.querySelector(".filter")?.open;
+  const filterIsOpen = Boolean(document.querySelector(".filter")?.open);
+  main.querySelector(".filter")?.toggleAttribute("open", filterIsOpen);
   document.querySelector("main").replaceWith(main);
   document.querySelector(".days").scrollLeft = position;
-  if (filterIsOpen) document.querySelector(".filter").open = true;
   history.replaceState(null, "", address);
 }
 
@@ -55,7 +57,7 @@ async function applyFilter(form) {
     document.querySelector(part).replaceWith(page.querySelector(part));
   }
   pages = new Map();
-  downloadDays();
+  downloadDays().catch(ignoreFailure);
 }
 
 document.addEventListener("click", (event) => {
@@ -68,6 +70,8 @@ document.addEventListener("click", (event) => {
 document.addEventListener("change", (event) => {
   const form = event.target.closest(".filter form");
   if (!form) return;
+  // A day still on its way would bring back the old filter.
+  wantedDay = null;
   // One at a time, so that the last choice is the one that stays. After an error, start again.
   lastChange = lastChange.then(() => applyFilter(form)).catch(() => location.reload());
 });
@@ -75,4 +79,4 @@ document.addEventListener("change", (event) => {
 // Bring the chosen day into view, as the bar always starts at today.
 const chosenDay = document.querySelector(".days [aria-current]");
 chosenDay.parentElement.scrollLeft = chosenDay.offsetLeft - (chosenDay.parentElement.clientWidth - chosenDay.offsetWidth) / 2;
-downloadDays();
+await downloadDays().catch(ignoreFailure);

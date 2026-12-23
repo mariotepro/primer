@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "request.html" import description, outcome with context %}
 
-{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>{% endblock %}
 
 {% block content %}
 <h1 class="visually-hidden">Reservas</h1>
