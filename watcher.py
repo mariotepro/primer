@@ -137,7 +137,7 @@ class Watcher:
             self.store.forget_place(request)
             return
         day = request.starts_at.date()
-        moved = item is None and any(id_ == request.class_id and start.date() == day for id_, start in found)
+        moved = item is None and any(key[0] == request.class_id and key[1].date() == day for key in found)
         self.store.change_status(request, FAILED, CHANGED if cancelled or moved else LOST)
 
     def _drop_changed(self, pending: list[UserRequest]) -> None:
