@@ -8,6 +8,8 @@ let isChecking = false;
 async function refresh() {
   const parts = [...document.querySelectorAll("[data-live]")];
   const answer = await fetch(location.href);
+  // An error or the sign-in page must not take the place of a page that works. The next check will ask again.
+  if (!answer.ok || answer.redirected) return;
   const page = new DOMParser().parseFromString(await answer.text(), "text/html");
   const newParts = page.querySelectorAll("[data-live]");
   // Another day or filter has been chosen meanwhile, so this answer is old. The next check will ask again.

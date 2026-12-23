@@ -29,6 +29,11 @@ LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
 
 
+def place_status(item: dict) -> str | None:
+    """Return the status of the place that a user has in a class, or None if they have no place or it is cancelled."""
+    return RESULTS.get(item["bookState"]) if item["cancelledId"] is None else None
+
+
 def next_turn(now: datetime) -> datetime:
     """Return when to read AimHarder again, leaving the turns of the night for the morning."""
     turn = now + REFRESH_EVERY
@@ -109,30 +114,31 @@ class Watcher:
 
     def _check_places(self, username: str, classes_by_day: dict[date, list[dict]], placed: list[UserRequest]) -> None:
         """Record the places that the user has in AimHarder, also those got without this app, and the lost ones."""
-        places = set()
-        cancelled = set()
-        for day, classes in classes_by_day.items():
-            for item in classes:
-                key = (item["id"], start_time(item, day))
-                status = RESULTS.get(item["bookState"])
-                if item["cancelledId"] is not None:
-                    cancelled.add(key)
-                elif status:
-                    places.add(key)
-                    self.store.record_place(username, item["id"], item["className"], key[1], status)
+        found = {(c["id"], start_time(c, day)): c for day, classes in classes_by_day.items() for c in classes}
+        now = box_now()
+        for (class_id, starts_at), item in found.items():
+            status = place_status(item)
+            if status and starts_at > now:
+                self.store.record_place(username, class_id, item["className"], starts_at, status)
         for request in placed:
-            key = (request.class_id, request.starts_at)
-            classes = classes_by_day.get(request.starts_at.date())
             # An empty day is more likely a failed answer than every class being cancelled.
-            if not classes or key in places:
-                continue
-            LOGGER.info("Request %s: the place is lost", request.id)
-            if request.imported and key not in cancelled:
-                # The user left the class in AimHarder, or it is now recorded at another time.
-                self.store.forget_place(request)
-            else:
-                moved = any(c["id"] == request.class_id and start_time(c, key[1].date()) != key[1] for c in classes)
-                self.store.change_status(request, FAILED, CHANGED if moved or key in cancelled else LOST)
+            if classes_by_day.get(request.starts_at.date()):
+                self._check_place(request, found)
+
+    def _check_place(self, request: UserRequest, found: dict[tuple[int, datetime], dict]) -> None:
+        """Record that a place has been lost, if it has."""
+        item = found.get((request.class_id, request.starts_at))
+        if item and place_status(item):
+            return
+        LOGGER.info("Request %s: the place is lost", request.id)
+        cancelled = item is not None and item["cancelledId"] is not None
+        if request.imported and not cancelled:
+            # The user left the class in AimHarder, or it is now recorded at another time.
+            self.store.forget_place(request)
+            return
+        day = request.starts_at.date()
+        moved = item is None and any(id_ == request.class_id and start.date() == day for id_, start in found)
+        self.store.change_status(request, FAILED, CHANGED if cancelled or moved else LOST)
 
     def _drop_changed(self, pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""

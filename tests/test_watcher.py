@@ -136,6 +136,21 @@ def test_an_imported_place_warns_if_the_class_is_cancelled_and_follows_a_new_tim
     assert found == [(19, "booked", ""), (20, "booked", ""), (20, "failed", CHANGED)]
 
 
+def test_classes_that_have_started_are_not_recorded(store, aimharder):
+    # Data
+    store.save_user(ANA, "buena")
+
+    # Mock methods
+    aimharder.return_value.classes.side_effect = lambda day: [box_class(WOD_ID, "10", WOD, book_state=1)]
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    starts = [r.starts_at for r in store.active_requests(since=datetime.min)]
+    assert min(starts) == datetime(2027, 1, 5, 10, 0)
+
+
 def test_nothing_is_recorded_for_a_user_deleted_meanwhile(store, aimharder):
     # Data
     user_id = store.save_user(ANA, "buena")
