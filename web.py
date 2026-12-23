@@ -35,7 +35,7 @@ from watcher import DAYS_AHEAD, Watcher, place_status
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.14"
+VERSION = "1.15"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -296,7 +296,7 @@ def schedule() -> str:
     class_types = sorted({c["className"] for d in days for c in upcoming_classes(d)[0]})
     # A chosen type that is no longer in the schedule could not be unselected, so it is ignored.
     chosen_types = set(class_types) & set(session.get(CLASS_TYPES, []))
-    asked = own_classes(now)
+    asked = classes_of(g.user["id"], now)
     return render_template(
         "schedule.html",
         days=days,
@@ -317,7 +317,7 @@ def schedule() -> str:
 def my_classes() -> str:
     """Show the classes that the user has asked for and have not started."""
     now = box_now()
-    asked = own_classes(now)
+    asked = classes_of(g.user["id"], now)
     return render_template(
         "my_classes.html", asked=asked, opens_before=OPENS_BEFORE, state=shown_state(asked, now), now=now
     )
@@ -327,7 +327,7 @@ def my_classes() -> str:
 def changes() -> str:
     """Return the state that the pages would show now, so that they know whether they are out of date."""
     now = box_now()
-    return shown_state(own_classes(now), now)
+    return shown_state(classes_of(g.user["id"], now), now)
 
 
 @site.post("/filtro")
@@ -408,7 +408,7 @@ def users() -> str:
         {
             **user,
             "last_seen": user["last_seen"] and datetime.fromisoformat(user["last_seen"]),
-            "asked": store.user_requests(user["id"], since=now),
+            "asked": classes_of(user["id"], now),
         }
         for user in store.users()
     ]
@@ -465,9 +465,9 @@ def go_back() -> Response:
     return redirect(url_for(SCHEDULE, dia=day) if day else url_for(MY_CLASSES))
 
 
-def own_classes(now: datetime) -> list[dict]:
-    """Return the user's upcoming classes, telling which ones are being booked at this moment."""
-    asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
+def classes_of(user_id: int, now: datetime) -> list[dict]:
+    """Return the upcoming classes of a user, telling which ones are being booked at this moment."""
+    asked = current_app.config["STORE"].user_requests(user_id, since=now)
     return [
         {**r, "trying": r["status"] == PENDING and now >= (r["retry_at"] or r["starts_at"] - OPENS_BEFORE)}
         for r in asked
@@ -492,10 +492,13 @@ def ask_to_cancel(place: dict, warning: str = "") -> str:
 
 
 def shown_state(asked: list[dict], now: datetime) -> str:
-    """Sum up the user's classes and when the schedule was read, to notice when any of them changes."""
+    """Sum up the user's classes, when the schedule was read and which classes are open, to notice any change."""
     # The last day is the last one to be saved, so when it changes the others are ready.
     _, updated_at = current_app.config["STORE"].schedule(now.date() + timedelta(days=DAYS_AHEAD)) or ([], None)
-    return hashlib.sha256(repr((g.user["id"], asked, updated_at)).encode()).hexdigest()[:16]
+    # Classes open in order, so it is enough to look at the day in which the last one has opened.
+    open_until = now + OPENS_BEFORE
+    opened = [c["id"] for c in upcoming_classes(open_until.date())[0] if c["starts_at"] <= open_until]
+    return hashlib.sha256(repr((g.user["id"], asked, updated_at, opened)).encode()).hexdigest()[:16]
 
 
 def day_statuses(asked: list[dict]) -> dict[date, str]:
