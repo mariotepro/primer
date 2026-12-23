@@ -33,7 +33,7 @@ from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.6"
+VERSION = "1.7"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -270,8 +270,8 @@ def add_request() -> Response:
 
 @site.post("/reservas/<int:request_id>/quitar")
 def remove_request(request_id: int) -> Response:
-    """Drop a request that has not been booked yet."""
-    current_app.config["STORE"].remove_pending(g.user["id"], request_id)
+    """Drop a request that has no place in AimHarder."""
+    current_app.config["STORE"].remove_request(g.user["id"], request_id)
     return redirect(url_for(SCHEDULE, dia=request.form["day"]))
 
 

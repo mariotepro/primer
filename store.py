@@ -15,6 +15,8 @@ WAITLISTED = "waitlisted"
 FAILED = "failed"
 DOWNLOADED = "downloaded"
 
+# AimHarder does not tell when a penalty ends, but they last two days.
+PENALTY_LASTS = timedelta(days=2)
 LOG_KEPT = timedelta(days=30)
 LOG_SHOWN = 200
 
@@ -51,10 +53,12 @@ CREATE TABLE IF NOT EXISTS log (
 """
 
 # Columns added after the first version, for the databases that already exist.
-NEW_USER_COLUMNS = {
-    "blocked": "ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0",
-    "last_seen": "ALTER TABLE users ADD COLUMN last_seen TEXT",
-    "name": "ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''",
+NEW_COLUMNS = {
+    ("users", "blocked"): "ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0",
+    ("users", "last_seen"): "ALTER TABLE users ADD COLUMN last_seen TEXT",
+    ("users", "name"): "ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''",
+    ("users", "penalty_ends"): "ALTER TABLE users ADD COLUMN penalty_ends TEXT",
+    ("requests", "retry_at"): "ALTER TABLE requests ADD COLUMN retry_at TEXT",
 }
 
 
@@ -91,9 +95,8 @@ class Store:
         self.admin = admin.strip().lower()
         with self._transaction() as db:
             db.executescript(SCHEMA)
-            existing = {column["name"] for column in db.execute("PRAGMA table_info(users)")}
-            for name, statement in NEW_USER_COLUMNS.items():
-                if name not in existing:
+            for column, statement in NEW_COLUMNS.items():
+                if not db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", column).fetchone():
                     db.execute(statement)
 
     @contextmanager
@@ -173,7 +176,7 @@ class Store:
         with self._transaction() as db:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT DO UPDATE SET status = 'pending', detail = ''",
+                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL",
                 (user_id, class_id, class_name, starts_at.isoformat()),
             )
 
@@ -181,31 +184,40 @@ class Store:
         """Return the user's requests for classes starting from a given moment."""
         with self._transaction() as db:
             rows = db.execute(
-                "SELECT id, class_id, class_name, starts_at, status, detail FROM requests "
+                "SELECT id, class_id, class_name, starts_at, status, detail, retry_at FROM requests "
                 "WHERE user_id = ? AND starts_at >= ? ORDER BY starts_at",
                 (user_id, since.isoformat()),
             ).fetchall()
-        return [{**row, "starts_at": datetime.fromisoformat(row["starts_at"])} for row in rows]
+        return [
+            {
+                **row,
+                "starts_at": datetime.fromisoformat(row["starts_at"]),
+                "retry_at": row["retry_at"] and datetime.fromisoformat(row["retry_at"]),
+            }
+            for row in rows
+        ]
 
-    def remove_pending(self, user_id: int, request_id: int) -> None:
-        """Delete a request, only if it belongs to the user and is still pending."""
+    def remove_request(self, user_id: int, request_id: int) -> None:
+        """Delete a request, only if it belongs to the user and has no place in AimHarder."""
         with self._transaction() as db:
             db.execute(
-                "DELETE FROM requests WHERE id = ? AND user_id = ? AND status = ?", (request_id, user_id, PENDING)
+                "DELETE FROM requests WHERE id = ? AND user_id = ? AND status IN (?, ?)",
+                (request_id, user_id, PENDING, FAILED),
             )
 
-    def pending(self, until: datetime) -> list[Request]:
+    def pending(self, until: datetime, now: datetime) -> list[Request]:
         """Return pending requests for classes starting up to a moment: the admin's first, then in order of arrival.
 
-        Those of blocked users are left out, so they are not booked.
+        Those of blocked users, and those waiting for a penalty to end, are left out, so they are not booked.
         """
         with self._transaction() as db:
             rows = db.execute(
                 "SELECT r.id, u.username, u.password, r.class_id, r.class_name, r.starts_at "
                 "FROM requests r JOIN users u ON u.id = r.user_id "
                 "WHERE r.status = ? AND r.starts_at <= ? AND NOT u.blocked "
+                "AND (r.retry_at IS NULL OR r.retry_at <= ?) "
                 "ORDER BY u.username = ? DESC, r.id",
-                (PENDING, until.isoformat(), self.admin),
+                (PENDING, until.isoformat(), now.isoformat(), self.admin),
             ).fetchall()
         return [
             Request(id_, username, password, class_id, class_name, datetime.fromisoformat(starts_at))
@@ -230,6 +242,32 @@ class Store:
             db.execute(
                 "UPDATE requests SET status = ?, detail = ? WHERE id = ? AND status = ?",
                 (status, detail, request.id, request.status),
+            )
+
+    def penalize(self, request: Request, detected_at: datetime, detail: str) -> bool:
+        """Leave a request for when the user's penalty ends. Return False if the class starts before.
+
+        The penalty counts from the first time it was detected, whatever the class.
+        """
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE users SET penalty_ends = ? WHERE username = ? AND (penalty_ends IS NULL OR penalty_ends <= ?)",
+                ((detected_at + PENALTY_LASTS).isoformat(), request.username, detected_at.isoformat()),
+            )
+            postponed = db.execute(
+                "UPDATE requests SET detail = ?, retry_at = u.penalty_ends FROM users u "
+                "WHERE requests.id = ? AND u.id = requests.user_id AND requests.starts_at > u.penalty_ends",
+                (detail, request.id),
+            )
+        return postponed.rowcount == 1
+
+    def end_penalty(self, username: str) -> None:
+        """Forget the penalty of a user who has been able to book, so that their other requests do not wait."""
+        with self._transaction() as db:
+            db.execute("UPDATE users SET penalty_ends = NULL WHERE username = ?", (username,))
+            db.execute(
+                "UPDATE requests SET retry_at = NULL WHERE user_id = (SELECT id FROM users WHERE username = ?)",
+                (username,),
             )
 
     def finish(self, request_id: int, status: str, detail: str = "") -> None:

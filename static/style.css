@@ -104,6 +104,9 @@ a.button {
 .list small, .list strong { display: block; }
 .list small { overflow-wrap: anywhere; }
 
+.choices { display: grid; gap: .5rem; }
+.choices button { width: 100%; }
+
 li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
@@ -139,7 +142,7 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 .filter label { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; cursor: pointer; }
 .filter input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: hsl(var(--hue) 75% 60%); }
 
-.about { margin-top: 3rem; text-align: center; }
+.about, .privacy { margin-top: 3rem; text-align: center; }
 
 .password { margin: 1.5rem 0; padding: 1rem; border: 3px solid var(--accent); border-radius: .75rem; background: var(--surface); }
 .password h2 { margin: 0; font-size: 1.5rem; }

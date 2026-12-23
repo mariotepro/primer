@@ -13,6 +13,7 @@ import booker
 from aimharder import BOOKED, FULL, TOO_EARLY, WAITLISTED, LoginError, SessionExpired
 from booker import Booker
 from conftest import ADMIN
+from store import PENALTY_LASTS
 
 STARTS = datetime(2027, 1, 7, 7, 30)
 OPENS = datetime(2027, 1, 4, 7, 30)
@@ -278,7 +279,7 @@ def test_changed_encryption_key_fails(store, box):
     ("answer", "detail"),
     [
         ({"bookState": FULL}, "La clase está llena"),
-        ({"bookState": -12, "errorMssg": "Penalización en curso.<br>Espera"}, "Penalización en curso. Espera"),
+        ({"bookState": -12, "errorMssg": "No se puede.<br>Espera"}, "No se puede. Espera"),
         ({"bookState": -99}, "Respuesta desconocida: -99"),
     ],
 )
@@ -293,6 +294,66 @@ def test_rejected_booking_keeps_the_reason(store, box, answer, detail):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
+    assert results(store) == {"ana": ("failed", detail)}
+
+
+def test_a_penalized_request_is_booked_when_the_penalty_ends(store, box):
+    # Data
+    ask(store, ADMIN, "ana")
+    service, book = Booker(store, Event()), box.book
+    penalty = {"bookState": -12, "errorMssg": "Penalización en curso"}
+
+    # Mock methods
+    box.book = lambda username: penalty if username == ADMIN and box.time < OPENS + PENALTY_LASTS else book(username)
+
+    # Invoke method
+    service.book_class(CLASS_ID, STARTS)
+    [waiting] = store.user_requests(1, since=OPENS)
+    due_before = service._due()
+    box.time = waiting["retry_at"]
+    service.book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert (waiting["status"], waiting["detail"]) == ("pending", "Penalización en curso")
+    assert waiting["retry_at"] == OPENS + PENALTY_LASTS
+    assert due_before == []
+    assert results(store) == {ADMIN: ("booked", ""), "ana": ("booked", "")}
+    assert [(e["username"], e["status"]) for e in store.log(bookings=True)] == [
+        (ADMIN, "booked"),
+        ("ana", "booked"),
+        (ADMIN, "pending"),
+    ]
+    assert store.user(ADMIN)["penalty_ends"] is None
+
+
+def test_a_place_in_the_waiting_list_does_not_end_the_penalty(store, box):
+    # Data
+    ask(store, "ana")
+    [request] = store.pending(until=STARTS, now=OPENS)
+    store.penalize(request, OPENS, "Penalización en curso")
+    box.time, box.places = OPENS + PENALTY_LASTS, 0
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store)["ana"][0] == "waitlisted"
+    assert store.user("ana")["penalty_ends"] is not None
+
+
+def test_a_penalty_that_ends_after_the_class_starts_is_a_rejection(store, box):
+    # Data
+    ask(store, "ana")
+    box.time = STARTS - timedelta(days=1)
+
+    # Mock methods
+    box.book = Mock(return_value={"bookState": -12, "errorMssg": "Penalización en curso"})
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    detail = "Penalización en curso. La penalización acaba después de la clase"
     assert results(store) == {"ana": ("failed", detail)}
 
 
