@@ -28,12 +28,12 @@ from werkzeug.wrappers import Response
 
 from aimharder import AimHarder, LoginError, start_time
 from booker import OPENS_BEFORE, Booker, box_now
-from store import LOG_KEPT, LOG_SHOWN, Store
+from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
 from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.8"
+VERSION = "1.9"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -52,9 +52,13 @@ HUES = {
     "OPEN FITBOX": 320,
 }
 
+# When a day has several requests, its dot shows the first of these.
+STATUS_PRIORITY = (FAILED, PENDING, WAITLISTED, BOOKED)
+
 USERNAME = "username"
 CLASS_TYPES = "class_types"
 SCHEDULE = "site.schedule"
+MY_CLASSES = "site.my_classes"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
 PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
@@ -227,7 +231,7 @@ def delete_account() -> Response:
 
 @site.get("/")
 def schedule() -> str:
-    """Show the user's requests and the classes of the chosen day."""
+    """Show the classes of the chosen day and how the requests of every day are going."""
     now = box_now()
     days = [now.date() + timedelta(days=n) for n in range(DAYS_AHEAD)]
     day = next((d for d in days if d.isoformat() == request.args.get("dia")), days[0])
@@ -244,11 +248,19 @@ def schedule() -> str:
         class_types=class_types,
         chosen_types=chosen_types,
         updated_at=updated_at,
-        asked=asked,
+        day_statuses=day_statuses(asked),
         asked_by_class={(r["class_id"], r["starts_at"]): r for r in asked},
         opens_before=OPENS_BEFORE,
         now=now,
     )
+
+
+@site.get("/mis-clases")
+def my_classes() -> str:
+    """Show the classes that the user has asked for and have not started."""
+    now = box_now()
+    asked = current_app.config["STORE"].user_requests(g.user["id"], since=now)
+    return render_template("my_classes.html", asked=asked, opens_before=OPENS_BEFORE, now=now)
 
 
 @site.post("/filtro")
@@ -269,14 +281,14 @@ def add_request() -> Response:
         current_app.config["STORE"].add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
     else:
         flash("Esa clase ya no está disponible.")
-    return redirect(url_for(SCHEDULE, dia=day))
+    return redirect(url_for(MY_CLASSES) if "retry" in request.form else url_for(SCHEDULE, dia=day))
 
 
 @site.post("/reservas/<int:request_id>/quitar")
 def remove_request(request_id: int) -> Response:
     """Drop a request that has no place in AimHarder."""
     current_app.config["STORE"].remove_request(g.user["id"], request_id)
-    return redirect(url_for(SCHEDULE, dia=request.form["day"]))
+    return redirect(url_for(MY_CLASSES))
 
 
 @panel.get("/")
@@ -336,6 +348,13 @@ def delete_user(user_id: int) -> Response:
 
 
 site.register_blueprint(panel)
+
+
+def day_statuses(asked: list[dict]) -> dict[date, str]:
+    """Return the status that most needs attention on each day with requests."""
+    # The last one of each day stays, so the most important ones go at the end.
+    by_priority = sorted(asked, key=lambda r: STATUS_PRIORITY.index(r["status"]), reverse=True)
+    return {r["starts_at"].date(): r["status"] for r in by_priority}
 
 
 def upcoming_classes(day: date) -> tuple[list[dict], datetime | None]:

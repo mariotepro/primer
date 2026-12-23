@@ -14,7 +14,7 @@ from aimharder import LoginError
 from conftest import ADMIN, box_class
 from store import PENALTY_LASTS
 from watcher import Watcher
-from web import VERSION, create_app, hue
+from web import VERSION, create_app, day_statuses, hue
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -22,6 +22,7 @@ STARTS = datetime(2027, 1, 11, 19, 0)
 ANA = "ana@box.es"
 OPEN_ID, WOD_ID, CANCELLED_ID = 1, 2, 3
 HOME = "/"
+MY_CLASSES = "/mis-clases"
 SIGN_IN = "/entrar"
 REQUESTS = "/reservas"
 PANEL = "/admin/"
@@ -202,14 +203,14 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     ask(ana)
 
     # Invoke method
-    page = luis.get(HOME)
-    luis.post(f"{REQUESTS}/1/quitar", data={"day": MONDAY})
+    page = luis.get(MY_CLASSES)
+    luis.post(f"{REQUESTS}/1/quitar")
     left_after_luis = store.user_requests(1, since=NOW)
-    ana.post(f"{REQUESTS}/1/quitar", data={"day": MONDAY})
+    ana.post(f"{REQUESTS}/1/quitar")
     left_after_ana = store.user_requests(1, since=NOW)
 
     # Asserts
-    assert "Mis clases" not in page.text
+    assert "Todavía no has pedido ninguna clase" in page.text
     assert len(left_after_luis) == 1
     assert left_after_ana == []
 
@@ -230,13 +231,36 @@ def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, 
     store.finish(1, status)
 
     # Invoke method
-    page = client.get(HOME, query_string={"dia": MONDAY})
+    schedule = client.get(HOME, query_string={"dia": MONDAY})
+    my_classes = client.get(MY_CLASSES)
 
     # Asserts
-    assert page.text.count(f">{label}<") == 2
-    assert "Reservar WOD" not in page.text
-    assert ("Quitar WOD" in page.text) == (status in ("pending", "failed"))
-    assert ("Reintentar WOD" in page.text) == (status == "failed")
+    assert f">{label}<" in schedule.text
+    assert f'class="dot {status}"' in schedule.text
+    assert "Reservar WOD" not in schedule.text
+    assert f">{label}<" in my_classes.text
+    assert ("Quitar WOD" in my_classes.text) == (status in ("pending", "failed"))
+    assert ("Reintentar WOD" in my_classes.text) == (status == "failed")
+
+
+@pytest.mark.parametrize(
+    ("statuses", "shown"),
+    [
+        (("booked", "failed"), "failed"),
+        (("failed", "pending"), "failed"),
+        (("booked", "pending"), "pending"),
+        (("waitlisted", "booked"), "waitlisted"),
+    ],
+)
+def test_the_dot_of_a_day_shows_what_most_needs_attention(statuses, shown):
+    # Data
+    asked = [{"starts_at": STARTS + timedelta(minutes=n), "status": status} for n, status in enumerate(statuses)]
+
+    # Invoke method
+    result = day_statuses(asked)
+
+    # Asserts
+    assert result == {STARTS.date(): shown}
 
 
 def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
@@ -246,12 +270,14 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     store.finish(1, "failed", "La clase está llena")
 
     # Invoke method
-    page = client.get(HOME, query_string={"dia": MONDAY})
-    ask(client)
+    schedule = client.get(HOME, query_string={"dia": MONDAY})
+    page = client.get(MY_CLASSES)
+    answer = client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID, "retry": "1"})
 
     # Asserts
-    # Once in the user's requests and once in the schedule.
-    assert page.text.count("La clase está llena") == 2
+    assert "La clase está llena" in schedule.text
+    assert "La clase está llena" in page.text
+    assert answer.location == MY_CLASSES
     assert f'name="day" value="{MONDAY}"' in page.text
     assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in page.text
     assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["pending"]
@@ -269,14 +295,14 @@ def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_remo
     # Mock methods
     with patch("web.box_now", return_value=detected):
         # Invoke method
-        page = client.get(HOME, query_string={"dia": MONDAY})
+        page = client.get(MY_CLASSES)
     with patch("web.box_now", return_value=detected + PENALTY_LASTS):
-        after_penalty = client.get(HOME)
-        client.post("/reservas/1/quitar", data={"day": MONDAY})
+        after_penalty = client.get(MY_CLASSES)
+        client.post("/reservas/1/quitar")
 
     # Asserts
-    assert page.text.count("Penalización en curso") == 2
-    assert page.text.count("Se vuelve a intentar el domingo 10/01 a las 19:00") == 2
+    assert "Penalización en curso" in page.text
+    assert "Se vuelve a intentar el domingo 10/01 a las 19:00" in page.text
     assert page.text.index("Reintentar WOD") < page.text.index("Quitar WOD")
     assert "Se vuelve a intentar" not in after_penalty.text
     assert "Reintentar WOD" not in after_penalty.text
