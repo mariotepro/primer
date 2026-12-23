@@ -10,7 +10,7 @@
   <form class="actions" method="post" action="{{ url_for('site.cancel_place', request_id=item.id, dia=request.args.dia) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button class="red" {% if warning %}name="accept_loss" value="1"{% endif %}>{{ "Cancelar de todas formas" if warning else "Sí, cancelar" }}</button>
-    <a class="button secondary" autofocus href="{{ url_for('site.schedule', dia=request.args.dia) if request.args.dia else url_for('site.my_classes') }}">No, volver</a>
+    <a class="button secondary" href="{{ url_for('site.schedule', dia=request.args.dia) if request.args.dia else url_for('site.my_classes') }}">No, volver</a>
   </form>
 </div>
 {% endblock %}

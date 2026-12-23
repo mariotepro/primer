@@ -63,10 +63,13 @@ async function show(answer, parts) {
   if (question) {
     dialog.replaceChildren(question);
     if (!dialog.open) dialog.showModal();
+    // Otherwise the browser chooses the first button, and an accidental Enter would cancel the class.
+    dialog.querySelector("a.secondary")?.focus();
     return;
   }
   dialog.close();
-  page.querySelectorAll(".notice").forEach((notice) => notify(notice.textContent));
+  const messages = [...page.querySelectorAll(".notice")].map((notice) => notice.textContent);
+  if (messages.length) notify(messages.join(" "));
   // If the page has changed meanwhile, the answer may be of another day.
   if (parts.every((part) => part.isConnected)) replaceParts(parts, page);
   else await refresh();
@@ -106,18 +109,18 @@ async function check() {
   }
 }
 
-document.addEventListener("submit", (event) => {
+document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!form.closest("[data-live], dialog")) return;
   event.preventDefault();
-  ask(form, form.action, { method: "POST", body: new FormData(form, event.submitter) });
+  await ask(form, form.action, { method: "POST", body: new FormData(form, event.submitter) });
 });
 
-document.addEventListener("click", (event) => {
+document.addEventListener("click", async (event) => {
   const link = event.target.closest("[data-live] a.red");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
-  ask(link.parentElement, link.href);
+  await ask(link.parentElement, link.href);
 });
 
 // The button to go back and a tap outside close the question.
