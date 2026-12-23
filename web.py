@@ -32,6 +32,8 @@ from store import Store
 from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+# A test checks that compose.yaml installs this same version.
+VERSION = "1.5"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -188,6 +190,12 @@ def sign_out() -> Response:
     """Close the session on this website."""
     session.clear()
     return redirect(url_for(SIGN_IN))
+
+
+@site.get("/acerca-de")
+def about() -> str:
+    """Show the version and who made the app."""
+    return render_template("about.html", version=VERSION)
 
 
 @site.get("/perfil")

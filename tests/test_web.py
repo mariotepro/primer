@@ -4,6 +4,7 @@ import logging
 import re
 import runpy
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -12,7 +13,7 @@ import requests
 from aimharder import LoginError
 from conftest import ADMIN, box_class
 from watcher import Watcher
-from web import create_app, hue
+from web import VERSION, create_app, hue
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -445,6 +446,19 @@ def test_info_is_public_and_shows_the_menu_to_users(app, signed_in, has_menu):
     # Asserts
     assert "Tu contraseña no se le enseña a nadie" in page.text
     assert ("Cerrar sesión" in page.text) == has_menu
+
+
+def test_about_shows_the_version_that_is_installed(app):
+    # Data
+    client = browser(app)
+    compose = (Path(__file__).parent.parent / "compose.yaml").read_text()
+
+    # Invoke method
+    page = client.get("/acerca-de")
+
+    # Asserts
+    assert f"Versión {VERSION}<" in page.text
+    assert f"/primer:{VERSION}\n" in compose
 
 
 @pytest.mark.parametrize(("typed", "shown"), [(" Ana ", "Ana"), ("A" * 50, "A" * 40), ("", "Sin nombre")])
