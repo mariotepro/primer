@@ -31,8 +31,10 @@ async function downloadDays() {
   }
 }
 
-/** Nothing to do if a day could not be downloaded in advance: choosing it loads the page again. */
-function ignoreFailure() {}
+/** Used when a day could not be downloaded in advance. */
+function ignoreFailure() {
+  // Nothing to do: choosing that day loads its page as usual.
+}
 
 /** Show a day, keeping the bar of days and the filter as they were. */
 async function showDay(address) {
