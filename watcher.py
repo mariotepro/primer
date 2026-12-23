@@ -7,9 +7,9 @@ from threading import Event
 
 import requests
 
-from aimharder import AimHarder, LoginError, SessionExpired, start_time
+from aimharder import AimHarder, LoginError, SessionExpired, explain, start_time
 from booker import RESULTS, box_now, sign_in
-from store import FAILED, PENDING, Store, UserRequest
+from store import DOWNLOADED, FAILED, PENDING, Store, UserRequest
 
 DAYS_AHEAD = 15
 REFRESH_SECONDS = 30 * 60
@@ -62,8 +62,12 @@ class Watcher:
                 if not schedule_saved:
                     self._save_schedule(client)
                     schedule_saved = True
+                    self.store.log_download(box_now(), user["username"], DOWNLOADED, "")
                 self._check_bookings(client, [r for r in mine if r.status != PENDING])
             except LoginError as error:
+                # Without the schedule, the error belongs to the attempt to read it.
+                if not schedule_saved:
+                    self.store.log_download(box_now(), user["username"], FAILED, explain(error))
                 LOGGER.warning("User %s has to sign in again: %s", user["id"], error)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
                 # Meanwhile the user may have signed in with a new password, or have been deleted.
@@ -71,6 +75,8 @@ class Watcher:
                 if current and current["password"] == user["password"]:
                     self.rejected.add(user["id"])
             except (SessionExpired, requests.RequestException, ConnectionError) as error:
+                if not schedule_saved:
+                    self.store.log_download(box_now(), user["username"], FAILED, explain(error))
                 LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
         self._drop_changed([r for r in active if r.status == PENDING])

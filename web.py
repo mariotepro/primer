@@ -28,12 +28,12 @@ from werkzeug.wrappers import Response
 
 from aimharder import AimHarder, LoginError, start_time
 from booker import OPENS_BEFORE, Booker, box_now
-from store import Store
+from store import LOG_KEPT, LOG_SHOWN, Store
 from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.5"
+VERSION = "1.6"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -154,7 +154,7 @@ def sign_in() -> str | Response:
 @site.get("/info")
 def info() -> str:
     """Explain what the app does and which data it stores."""
-    return render_template("info.html")
+    return render_template("info.html", log_days=LOG_KEPT.days)
 
 
 @site.post("/entrar")
@@ -206,7 +206,7 @@ def profile() -> str:
 
 @site.post("/perfil")
 def save_profile() -> Response:
-    """Change the user's name in Primer. AimHarder is not told."""
+    """Change the user's name in Prímer. AimHarder is not told."""
     current_app.config["STORE"].rename_user(g.user["id"], request.form["name"].strip()[:MAX_NAME_LENGTH])
     flash("Perfil guardado.")
     return redirect(url_for("site.profile"))
@@ -294,6 +294,19 @@ def users() -> str:
         rejected=current_app.config["WATCHER"].rejected,
         opens_before=OPENS_BEFORE,
         now=now,
+    )
+
+
+@panel.get("/registro")
+def log() -> str:
+    """Show the latest attempts to book and to read the schedule."""
+    store = current_app.config["STORE"]
+    return render_template(
+        "log.html",
+        bookings=store.log(bookings=True),
+        downloads=store.log(bookings=False),
+        days=LOG_KEPT.days,
+        shown=LOG_SHOWN,
     )
 
 

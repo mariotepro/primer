@@ -24,6 +24,7 @@ HOME = "/"
 SIGN_IN = "/entrar"
 REQUESTS = "/reservas"
 PANEL = "/admin/"
+LOG = "/admin/registro"
 INFO = "/info"
 PROFILE = "/perfil"
 BLOCKED = "Tu cuenta está bloqueada"
@@ -230,13 +231,14 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     store.finish(1, "failed", "La clase está llena")
 
     # Invoke method
-    before = client.get(HOME)
+    page = client.get(HOME, query_string={"dia": MONDAY})
     ask(client)
 
     # Asserts
-    assert "La clase está llena" in before.text
-    assert f'name="day" value="{MONDAY}"' in before.text
-    assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in before.text
+    # Once in the user's requests and once in the schedule.
+    assert page.text.count("La clase está llena") == 2
+    assert f'name="day" value="{MONDAY}"' in page.text
+    assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in page.text
     assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["pending"]
 
 
@@ -347,13 +349,14 @@ def test_users_cannot_use_the_admin_panel(app, store):
 
     # Invoke method
     page = client.get(HOME)
-    answers = [client.get(PANEL)] + [
+    answers = [client.get(PANEL), client.get(LOG)] + [
         client.post(f"/admin/usuarios/1/{action}") for action in ("bloquear", "desbloquear", "borrar")
     ]
 
     # Asserts
     assert PANEL not in page.text
-    assert [a.status_code for a in answers] == [403] * 4
+    assert LOG not in page.text
+    assert [a.status_code for a in answers] == [403] * 5
     assert luis.get(HOME).status_code == 200
 
 
@@ -385,6 +388,32 @@ def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
     assert "Su contraseña de AimHarder ya no sirve" in page.text
     assert "buena" not in page.text
     assert "/admin/usuarios/3/borrar" not in page.text
+
+
+def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store):
+    # Data
+    ask(browser(app))
+    [pending] = store.pending(until=STARTS)
+    admin = browser(app, ADMIN)
+
+    # Invoke method
+    empty = admin.get(LOG)
+    store.log_booking(NOW, pending, "pending", "Todavía no estaba abierta")
+    store.log_booking(NOW + timedelta(seconds=2), pending, "failed", "La clase está llena")
+    store.log_download(NOW, ANA, "downloaded", "")
+    store.log_download(NOW, ANA, "failed", "AimHarder no ha respondido bien (503)")
+    page = admin.get(LOG)
+
+    # Asserts
+    assert LOG in empty.text
+    assert "Todavía no hay intentos de reserva" in empty.text
+    assert "Todavía no hay descargas" in empty.text
+    assert "WOD del 11/01 a las 19:00" in page.text
+    assert "04/01 a las 12:00:02" in page.text
+    for text in ("Se vuelve a intentar", "Todavía no estaba abierta", "No reservada", "La clase está llena"):
+        assert text in page.text
+    for text in ("Descargado", "Fallida", "AimHarder no ha respondido bien (503)"):
+        assert text in page.text
 
 
 def test_blocked_users_are_out_until_unblocked(app):

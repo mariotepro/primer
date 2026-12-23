@@ -91,11 +91,12 @@ button.secondary { background: transparent; border-color: var(--border); color: 
 .list li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: .75rem 1rem; }
 .list li + li { border-top: 1px solid var(--border); }
 .list small, .list strong { display: block; }
+.list small { overflow-wrap: anywhere; }
 
 li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
-.status.booked { color: var(--accent); }
+.status.booked, .status.downloaded { color: var(--accent); }
 .status.waitlisted { color: var(--warning); }
 .status.failed { color: var(--error); }
 

@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from aimharder import BOX_ID, AimHarder, LoginError, SessionExpired
+from aimharder import BOX_ID, AimHarder, LoginError, SessionExpired, explain
 
 DAY = date(2027, 1, 7)
 TOKEN = "secret-token"
@@ -130,3 +130,19 @@ def test_box_errors(http, answer, status, error):
     # Asserts
     with pytest.raises(error):
         client.classes(DAY)
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (requests.ReadTimeout("https://aimharder.com"), "AimHarder no ha respondido bien (ReadTimeout)"),
+        (requests.HTTPError(response=Mock(status_code=503)), "AimHarder no ha respondido bien (503)"),
+        (LoginError("Usuario o contraseña incorrectos"), "Usuario o contraseña incorrectos"),
+    ],
+)
+def test_errors_are_explained_without_addresses(error, text):
+    # Invoke method
+    explained = explain(error)
+
+    # Asserts
+    assert explained == text
