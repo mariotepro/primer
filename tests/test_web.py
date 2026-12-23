@@ -12,6 +12,7 @@ import requests
 
 from aimharder import LoginError
 from conftest import ADMIN, box_class
+from store import PENALTY_LASTS
 from watcher import Watcher
 from web import VERSION, create_app, hue
 
@@ -269,12 +270,16 @@ def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_remo
     with patch("web.box_now", return_value=detected):
         # Invoke method
         page = client.get(HOME, query_string={"dia": MONDAY})
+    with patch("web.box_now", return_value=detected + PENALTY_LASTS):
+        after_penalty = client.get(HOME)
         client.post("/reservas/1/quitar", data={"day": MONDAY})
 
     # Asserts
     assert page.text.count("Penalización en curso") == 2
     assert page.text.count("Se vuelve a intentar el domingo 10/01 a las 19:00") == 2
     assert page.text.index("Reintentar WOD") < page.text.index("Quitar WOD")
+    assert "Se vuelve a intentar" not in after_penalty.text
+    assert "Reintentar WOD" not in after_penalty.text
     assert store.user_requests(1, since=NOW) == []
 
 

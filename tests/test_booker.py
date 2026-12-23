@@ -326,6 +326,21 @@ def test_a_penalized_request_is_booked_when_the_penalty_ends(store, box):
     assert store.user(ADMIN)["penalty_ends"] is None
 
 
+def test_a_place_in_the_waiting_list_does_not_end_the_penalty(store, box):
+    # Data
+    ask(store, "ana")
+    [request] = store.pending(until=STARTS, now=OPENS)
+    store.penalize(request, OPENS, "Penalización en curso")
+    box.time, box.places = OPENS + PENALTY_LASTS, 0
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store)["ana"][0] == "waitlisted"
+    assert store.user("ana")["penalty_ends"] is not None
+
+
 def test_a_penalty_that_ends_after_the_class_starts_is_a_rejection(store, box):
     # Data
     ask(store, "ana")

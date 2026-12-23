@@ -12,7 +12,7 @@
     {{ description(item) }}
     {% if item.status in ("pending", "failed") %}
     <div class="choices">
-      {% if item.status == "failed" or item.retry_at %}
+      {% if item.status == "failed" or (item.retry_at and item.retry_at > now) %}
       <form method="post" action="{{ url_for('site.add_request') }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="day" value="{{ item.starts_at.date() }}">

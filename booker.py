@@ -172,7 +172,9 @@ class Booker:
             return False
         if code in RESULTS:
             self._finish(request, RESULTS[code])
-            self.store.end_penalty(request.username)
+            # A place in the waiting list does not prove that the penalty is over.
+            if code == aimharder.BOOKED:
+                self.store.end_penalty(request.username)
         else:
             reason = REASONS.get(code) or answer.get("errorMssg") or f"Respuesta desconocida: {code}"
             self._reject(request, reason.replace("<br>", " "))
