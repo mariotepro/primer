@@ -17,5 +17,5 @@ document.addEventListener("touchend", (event) => {
   start = null;
   // A diagonal movement is usually someone scrolling the page.
   if (Math.abs(across) < MIN_SWIPE_PX || Math.abs(across) < 2 * Math.abs(down)) return;
-  document.querySelector("#pages").togglePopover(across > 0);
+  document.querySelector("#pages")?.togglePopover(across > 0);
 });

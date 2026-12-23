@@ -24,6 +24,7 @@ from flask import (
     url_for,
 )
 from flask_wtf import CSRFProtect
+from flask_wtf.csrf import CSRFError
 from werkzeug.wrappers import Response
 
 from aimharder import AimHarder, LoginError, start_time
@@ -33,7 +34,7 @@ from watcher import DAYS_AHEAD, Watcher
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.10"
+VERSION = "1.11"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -56,6 +57,7 @@ HUES = {
 STATUS_PRIORITY = (FAILED, PENDING, WAITLISTED, BOOKED)
 
 USERNAME = "username"
+ACCOUNTS = "accounts"
 CLASS_TYPES = "class_types"
 SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
@@ -127,13 +129,42 @@ def require_user() -> Response | None:
             store.record_visit(user["id"], now)
         g.user = user
         g.is_admin = user["username"] == store.admin
+        g.accounts = [account for name in open_accounts() if (account := store.user(name))]
         return None
     if request.endpoint in PUBLIC:
         return None
-    session.clear()
+    answer = close_account()
     if user:
-        flash(BLOCKED if user["blocked"] else "Tu contraseña guardada ya no sirve. Vuelve a entrar.")
-    return redirect(url_for(SIGN_IN))
+        reason = BLOCKED if user["blocked"] else "Tu contraseña guardada ya no sirve. Vuelve a entrar."
+        # There may be several accounts open, so it has to say which one.
+        flash(f"{user['username']}: {reason}")
+    return answer
+
+
+def open_accounts() -> list[str]:
+    """Return the usernames with an open session in this browser, including the current one."""
+    # The sessions from before there could be several accounts only have the current one.
+    return session.get(ACCOUNTS) or ([session[USERNAME]] if USERNAME in session else [])
+
+
+def use_account(username: str) -> None:
+    """Make an account the current one, keeping the others open."""
+    accounts = open_accounts()
+    session[ACCOUNTS] = accounts if username in accounts else [*accounts, username]
+    session[USERNAME] = username
+    # The forms of other tabs still show the previous account, so they must not act on this one.
+    session.pop("csrf_token", None)
+
+
+def close_account() -> Response:
+    """Close the session of the current account and go on with another one, if there is any."""
+    others = [name for name in open_accounts() if name != session.get(USERNAME)]
+    if not others:
+        session.clear()
+        return redirect(url_for(SIGN_IN))
+    session[ACCOUNTS] = others
+    use_account(others[-1])
+    return redirect(url_for(SCHEDULE))
 
 
 @panel.before_request
@@ -150,13 +181,24 @@ def aimharder_down(error: Exception) -> tuple[str, int]:
     """Explain that AimHarder is not answering."""
     LOGGER.warning("AimHarder is not answering: %s", type(error).__name__)
     LOGGER.debug(STACK_TRACE, exc_info=error)
-    return render_template("error.html"), requests.codes.bad_gateway
+    text = "Las clases que ya habías elegido siguen guardadas."
+    return render_template("error.html", title="AimHarder no responde", text=text), requests.codes.bad_gateway
+
+
+@site.errorhandler(CSRFError)
+def old_page(error: CSRFError) -> tuple[str, int]:
+    """Explain that the form belongs to another session or account."""
+    LOGGER.warning("Form rejected: %s", error.description)
+    text = "Has cambiado de cuenta o de sesión desde que la abriste, así que no se ha hecho nada."
+    return render_template("error.html", title="Esta página se ha quedado antigua", text=text), requests.codes.bad_request
 
 
 @site.get("/entrar")
 def sign_in() -> str | Response:
-    """Show the sign-in form, or the schedule to who is already signed in."""
-    return redirect(url_for(SCHEDULE)) if "user" in g else render_template(SIGN_IN_PAGE)
+    """Show the sign-in form, or the schedule to who is already signed in and does not want to add another account."""
+    if "user" in g and "otra" not in request.args:
+        return redirect(url_for(SCHEDULE))
+    return render_template(SIGN_IN_PAGE)
 
 
 @site.get("/info")
@@ -189,15 +231,25 @@ def submit_sign_in() -> Response | tuple[str, int]:
         # The first user does not have to wait for the next turn.
         watcher.wake.set()
     session.permanent = True
-    session[USERNAME] = username
+    use_account(username)
+    return redirect(url_for(SCHEDULE))
+
+
+@site.post("/cuenta")
+def switch_account() -> Response:
+    """Change to another account that is already open in this browser."""
+    username = request.form["username"]
+    if username not in open_accounts():
+        LOGGER.warning("User %s tried to change to an account that is not open", g.user["id"])
+        abort(requests.codes.forbidden)
+    use_account(username)
     return redirect(url_for(SCHEDULE))
 
 
 @site.post("/salir")
 def sign_out() -> Response:
-    """Close the session on this website."""
-    session.clear()
-    return redirect(url_for(SIGN_IN))
+    """Close the session of the current account on this website."""
+    return close_account()
 
 
 @site.get("/acerca-de")
@@ -224,9 +276,9 @@ def save_profile() -> Response:
 def delete_account() -> Response:
     """Delete the user's own account, with their stored password and requests."""
     current_app.config["STORE"].delete_user(g.user["id"])
-    session.clear()
-    flash("Tu cuenta y tus datos se han borrado.")
-    return redirect(url_for(SIGN_IN))
+    answer = close_account()
+    flash(f"La cuenta {g.user['username']} y sus datos se han borrado.")
+    return answer
 
 
 @site.get("/")

@@ -2,7 +2,7 @@
 {% block header %}{% endblock %}
 {% block content %}
 <h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="72" height="72">¡Prímer!</h1>
-<p>Elige tus clases y se reservan solas en cuanto se abren.</p>
+<p>{% if g.user %}Abre sesión con otra cuenta. La de {{ g.user.name or g.user.username }} seguirá abierta.{% else %}Elige tus clases y se reservan solas en cuanto se abren.{% endif %}</p>
 <form method="post" class="fields">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Usuario de AimHarder
@@ -12,6 +12,7 @@
     <input name="password" type="password" autocomplete="current-password" required>
   </label>
   <button>Entrar</button>
+  {% if g.user %}<a class="button secondary" href="{{ url_for('site.schedule') }}">Volver sin cambiar</a>{% endif %}
 </form>
 {# AimHarder has no address that opens its form to recover the password, so the hint tells which button to press. #}
 <p class="forgotten">
