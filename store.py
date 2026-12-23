@@ -123,10 +123,11 @@ class Store:
         with self._transaction() as db:
             return db.execute("SELECT * FROM users WHERE username = ?", (username.strip().lower(),)).fetchone()
 
-    def users(self) -> list[sqlite3.Row]:
+    def users(self) -> list[dict]:
         """Return all users, the admin first."""
         with self._transaction() as db:
-            return db.execute("SELECT * FROM users ORDER BY username = ? DESC, id", (self.admin,)).fetchall()
+            rows = db.execute("SELECT * FROM users ORDER BY username = ? DESC, id", (self.admin,)).fetchall()
+        return [dict(row) for row in rows]
 
     def record_visit(self, user_id: int, seen_at: datetime) -> None:
         """Record when the user last used the website."""
