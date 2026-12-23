@@ -30,10 +30,6 @@
       <nav id="menu" popover aria-label="Perfil">
         <p><strong>{{ g.user.name or "Sin nombre" }}</strong><small>{{ g.user.username }}</small></p>
         <a href="{{ url_for('site.profile') }}">Mi perfil</a>
-        {% if g.is_admin %}<a href="{{ url_for('site.panel.users') }}">Usuarios</a>
-        <a href="{{ url_for('site.panel.log') }}">Registro de actividad</a>{% endif %}
-        <a href="{{ url_for('site.info') }}">Datos que guardamos</a>
-        <a href="{{ url_for('site.about') }}">Acerca de</a>
         {% if g.accounts | length > 1 %}
         <details>
           <summary>Cambiar de cuenta</summary>
@@ -51,7 +47,15 @@
         {% else %}
         <a href="{{ url_for('site.sign_in', otra=1) }}">Cambiar de cuenta</a>
         {% endif %}
-        <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button>Cerrar sesión{% if g.accounts | length > 1 %} de {{ g.user.name or g.user.username }}{% endif %}</button></form>
+        <hr>
+        {% if g.is_admin %}
+        <a href="{{ url_for('site.panel.users') }}">Usuarios</a>
+        <a href="{{ url_for('site.panel.log') }}">Registro de actividad</a>
+        <hr>
+        {% endif %}
+        <a href="{{ url_for('site.info') }}">Datos que guardamos</a>
+        <a href="{{ url_for('site.about') }}">Acerca de</a>
+        <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="sign-out">Cerrar sesión{% if g.accounts | length > 1 %} de {{ g.user.name or g.user.username }}{% endif %}</button></form>
       </nav>
       {% endif %}
     </header>
