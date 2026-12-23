@@ -13,6 +13,11 @@
   </label>
   <button>Entrar</button>
 </form>
+{# AimHarder has no address that opens its form to recover the password, so the hint tells which button to press. #}
+<p class="forgotten">
+  <a href="https://aimharder.com/login" target="_blank" rel="noopener">¿Has olvidado tu contraseña?</a>
+  <small>Se abre AimHarder. Allí, pulsa «He olvidado mi contraseña».</small>
+</p>
 <section class="privacy">
   <p class="muted">La contraseña se guarda cifrada en este servidor, porque hace falta para reservar por ti.</p>
   <a class="button" href="{{ url_for('site.info') }}">🔒 Qué datos guardamos</a>
