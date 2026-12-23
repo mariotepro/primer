@@ -11,7 +11,7 @@
   {% for option in days %}
   <a href="{{ url_for('site.schedule', dia=option) }}" {% if option == day %}aria-current="date"{% endif %}>
     <span>{{ (option | weekday)[:3] }}</span>{{ option.day }}
-    {% if option in day_statuses %}<i class="dot {{ day_statuses[option] }}" role="img" aria-label="{{ day_labels[day_statuses[option]] }}"></i>{% endif %}
+    {% if option in day_statuses %}<i class="dot {{ day_statuses[option] }}"><span class="visually-hidden">{{ day_labels[day_statuses[option]] }}</span></i>{% endif %}
   </a>
   {% endfor %}
 </nav>

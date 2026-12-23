@@ -18,8 +18,6 @@ body {
   background: var(--background);
   color: var(--text);
   font: 1rem/1.4 system-ui, sans-serif;
-  /* The horizontal movements open and close the menu. */
-  touch-action: pan-y pinch-zoom;
 }
 
 main { max-width: 40rem; margin: 0 auto; padding: 1rem; }
