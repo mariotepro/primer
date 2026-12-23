@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "request.html" import labels %}
+{% set moment = "%d/%m a las %H:%M:%S" %}
+
+{% block content %}
+<h1>Registro de actividad</h1>
+<p class="muted">Se guarda durante {{ days }} días. Aquí se ven los últimos {{ shown }} intentos de cada tipo, el más reciente primero.</p>
+
+<h2>Reservas</h2>
+{% if bookings %}
+<ul class="list">
+  {% for item in bookings %}
+  <li class="colored" style="--hue: {{ item.class_name | hue }}">
+    <div>
+      {{ item.happened_at.strftime(moment) }}
+      <strong>{{ item.class_name }} del {{ item.starts_at.strftime("%d/%m a las %H:%M") }}</strong>
+      <small>{{ item.username }}</small>
+      <span class="status {{ item.status }}">{{ "Se vuelve a intentar" if item.status == "pending" else labels[item.status] }}</span>
+      {% if item.detail %}<small>{{ item.detail }}</small>{% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p>Todavía no hay intentos de reserva.</p>{% endif %}
+
+<h2>Descargas del horario</h2>
+{% if downloads %}
+<ul class="list">
+  {% for item in downloads %}
+  <li>
+    <div>
+      {{ item.happened_at.strftime(moment) }}
+      <small>{{ item.username }}</small>
+      {% if item.detail %}<small>{{ item.detail }}</small>{% endif %}
+    </div>
+    <span class="status {{ item.status }}">{{ "Fallida" if item.status == "failed" else "Descargado" }}</span>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p>Todavía no hay descargas.</p>{% endif %}
+{% endblock %}

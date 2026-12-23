@@ -1,8 +1,10 @@
 {% extends "base.html" %}
 {% block header %}{% endblock %}
 {% block content %}
-<h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="72" height="72">Primer</h1>
+<h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="72" height="72">¡Prímer!</h1>
 <p>Elige tus clases y se reservan solas en cuanto se abren.</p>
+<p class="muted">La contraseña se guarda cifrada en este servidor, porque hace falta para reservar por ti.</p>
+<a class="button" href="{{ url_for('site.info') }}">🔒 Lee antes qué datos guardamos</a>
 <form method="post" class="fields">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Usuario de AimHarder
@@ -13,5 +15,4 @@
   </label>
   <button>Entrar</button>
 </form>
-<p class="muted">La contraseña se guarda cifrada en este servidor, porque hace falta para reservar por ti. <a href="{{ url_for('site.info') }}">Qué datos guardamos</a></p>
 {% endblock %}

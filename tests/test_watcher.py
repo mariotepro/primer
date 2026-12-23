@@ -87,6 +87,45 @@ def test_another_user_reads_the_schedule_if_the_first_fails(store, aimharder, er
     assert watcher.rejected == set()
 
 
+@pytest.mark.parametrize(
+    ("error", "detail"),
+    [
+        (requests.Timeout(), "AimHarder no ha respondido bien (Timeout)"),
+        (LoginError("Usuario o contraseña incorrectos"), "Usuario o contraseña incorrectos"),
+    ],
+)
+def test_attempts_to_read_the_schedule_are_logged(store, aimharder, error, detail):
+    # Data
+    store.save_user(ADMIN, "buena")
+    store.save_user(ANA, "buena")
+
+    # Mock methods
+    aimharder.side_effect = [error, aimharder.return_value]
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    log = [(e["happened_at"], e["username"], e["status"], e["detail"]) for e in store.log(bookings=False)]
+    assert log == [(NOW, ANA, "downloaded", ""), (NOW, ADMIN, "failed", detail)]
+
+
+@pytest.mark.parametrize("error", [requests.Timeout, LoginError])
+def test_errors_checking_bookings_are_not_logged_as_downloads(store, aimharder, error):
+    # Data
+    ask(store, status="booked")
+    store.save_user(ADMIN, "buena")
+
+    # Mock methods
+    aimharder.side_effect = [aimharder.return_value, error]
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    assert [e["status"] for e in store.log(bookings=False)] == ["downloaded"]
+
+
 def test_rejected_password_is_remembered_until_it_works(store, aimharder):
     # Data
     user_id = store.save_user(ANA, "buena")

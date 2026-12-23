@@ -30,6 +30,14 @@ class SessionExpired(Exception):
     """The session, which lasts about 30 minutes, is over and a new sign-in is needed."""
 
 
+def explain(error: Exception) -> str:
+    """Tell the admin what went wrong. Network errors are summed up, because their text is long and shows addresses."""
+    if isinstance(error, requests.RequestException):
+        reason = type(error).__name__ if error.response is None else error.response.status_code
+        return f"AimHarder no ha respondido bien ({reason})"
+    return str(error)
+
+
 def start_time(item: dict, day: date) -> datetime:
     """Return when a class starts. Its timeid is the start time and the length in minutes, like 0730_60."""
     return datetime.strptime(f"{day} {item['timeid'][:4]}", "%Y-%m-%d %H%M")
@@ -99,5 +107,5 @@ class AimHarder:
         result = response.json()
         if result.get("sessionLost") == 1 or "logout" in result:
             LOGGER.debug("Session expired on %s", action)
-            raise SessionExpired
+            raise SessionExpired("La sesión de AimHarder ha caducado")
         return result

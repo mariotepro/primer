@@ -218,6 +218,36 @@ def test_sign_in_is_repeated_if_it_could_not_be_prepared(store, box):
     assert box.calls == [("ana", OPENS)]
 
 
+def test_every_attempt_is_logged(store, box):
+    # Data
+    ask(store, "ana")
+    box.opens = OPENS + timedelta(seconds=3)
+    box.failures = [(requests.Timeout(), False)]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    log = [(e["happened_at"], e["username"], e["status"], e["detail"]) for e in store.log(bookings=True)]
+    assert log == [
+        (OPENS + timedelta(seconds=4), "ana", "booked", ""),
+        (OPENS + timedelta(seconds=2), "ana", "pending", "Todavía no estaba abierta"),
+        (OPENS, "ana", "pending", "AimHarder no ha respondido bien (Timeout)"),
+    ]
+
+
+def test_rejections_are_logged_with_their_reason(store, box):
+    # Data
+    ask(store, "ana", password=WRONG_PASSWORD)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    [entry] = store.log(bookings=True)
+    assert (entry["status"], entry["detail"]) == ("failed", "Usuario o contraseña incorrectos")
+
+
 @pytest.mark.parametrize("seconds_to_open", [30, 0])
 def test_wrong_password_fails_before_and_after_opening(store, box, seconds_to_open):
     # Data

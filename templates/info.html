@@ -2,7 +2,7 @@
 {% block content %}
 <h1>Datos que guardamos</h1>
 
-<p>Eliges tus clases y Primer las reserva en AimHarder en cuanto se abren, tres días antes. No es una aplicación oficial de AimHarder ni del box, y no puede garantizar que consigas plaza.</p>
+<p>Eliges tus clases y Prímer las reserva en AimHarder en cuanto se abren, tres días antes. No es una aplicación oficial de AimHarder ni del box, y no puede garantizar que consigas plaza.</p>
 
 <section class="password">
   <h2>🔒 Tu contraseña no se le enseña a nadie. Nunca.</h2>
@@ -17,15 +17,18 @@
   <li>Tu contraseña de AimHarder, cifrada, para entrar en tu cuenta y reservar.</li>
   <li>Las clases que has pedido y si se han reservado.</li>
   <li>La fecha de tu última visita.</li>
+  <li>Cada intento de reservar tus clases, y de descargar el horario con tu cuenta, con su resultado. Se guardan {{ log_days }} días.</li>
 </ul>
 
 <h2>Quién los ve</h2>
-<p>Tus datos están en el servidor de Primer y solo se envían a AimHarder, para entrar y reservar. No hay publicidad ni seguimiento. El administrador de Primer ve tu nombre, tu correo, tu última visita y tus clases. Tu contraseña no.</p>
+<p>Tus datos están en el servidor de Prímer y solo se envían a AimHarder, para entrar y reservar. No hay publicidad ni seguimiento. El administrador de Prímer ve tu nombre, tu correo, tu última visita, tus clases y esos intentos. Tu contraseña no.</p>
 
 <h2>Cómo borrarlos</h2>
-<p>Al borrar tu cuenta se eliminan tu nombre, tu correo, tu contraseña y tus peticiones, y Primer deja de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
+<p>Al borrar tu cuenta se eliminan tu nombre, tu correo, tu contraseña, tus peticiones y sus intentos, y Prímer deja de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
 <p>Lo puedes hacer tú desde <a href="{{ url_for('site.profile') }}">tu perfil</a>. Si no puedes entrar, pídeselo al administrador.</p>
 
 <h2>Cookies</h2>
 <p>Una sola, para recordar tu sesión en este dispositivo. Desaparece si pasas un año sin entrar o si cierras la sesión.</p>
+
+{% if not g.user %}<a class="button" href="{{ url_for('site.sign_in') }}">Volver a la entrada</a>{% endif %}
 {% endblock %}

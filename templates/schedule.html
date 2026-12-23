@@ -82,9 +82,12 @@
       {{ item.time }}
       <strong>{{ item.className }}</strong>
       <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} plazas</small>
+      {% if mine %}
+      {{ status(mine) }}
+      {% if mine.detail %}<small>{{ mine.detail }}</small>{% endif %}
+      {% endif %}
     </div>
-    {% if mine %}{{ status(mine) }}
-    {% else %}
+    {% if not mine %}
     <form method="post" action="{{ url_for('site.add_request') }}">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <input type="hidden" name="day" value="{{ day }}">

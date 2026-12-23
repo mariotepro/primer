@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from cryptography.fernet import Fernet
 
@@ -13,6 +13,10 @@ PENDING = "pending"
 BOOKED = "booked"
 WAITLISTED = "waitlisted"
 FAILED = "failed"
+DOWNLOADED = "downloaded"
+
+LOG_KEPT = timedelta(days=30)
+LOG_SHOWN = 200
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -35,6 +39,15 @@ CREATE TABLE IF NOT EXISTS schedule (
     classes TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS log (
+    id INTEGER PRIMARY KEY,
+    happened_at TEXT NOT NULL,
+    username TEXT NOT NULL,
+    status TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    class_name TEXT,
+    starts_at TEXT
+);
 """
 
 # Columns added after the first version, for the databases that already exist.
@@ -53,6 +66,7 @@ class Request:
     username: str
     encrypted_password: bytes
     class_id: int
+    class_name: str
     starts_at: datetime
 
 
@@ -109,10 +123,11 @@ class Store:
         with self._transaction() as db:
             return db.execute("SELECT * FROM users WHERE username = ?", (username.strip().lower(),)).fetchone()
 
-    def users(self) -> list[sqlite3.Row]:
+    def users(self) -> list[dict]:
         """Return all users, the admin first."""
         with self._transaction() as db:
-            return db.execute("SELECT * FROM users ORDER BY username = ? DESC, id", (self.admin,)).fetchall()
+            rows = db.execute("SELECT * FROM users ORDER BY username = ? DESC, id", (self.admin,)).fetchall()
+        return [dict(row) for row in rows]
 
     def record_visit(self, user_id: int, seen_at: datetime) -> None:
         """Record when the user last used the website."""
@@ -130,10 +145,13 @@ class Store:
             db.execute("UPDATE users SET blocked = ? WHERE id = ? AND username != ?", (blocked, user_id, self.admin))
 
     def delete_user(self, user_id: int) -> None:
-        """Delete a user and their requests. The admin cannot be deleted."""
+        """Delete a user, their requests and their part of the log. The admin cannot be deleted."""
         with self._transaction() as db:
-            deleted = db.execute("DELETE FROM users WHERE id = ? AND username != ?", (user_id, self.admin))
-            if deleted.rowcount:
+            deleted = db.execute(
+                "DELETE FROM users WHERE id = ? AND username != ? RETURNING username", (user_id, self.admin)
+            ).fetchone()
+            if deleted:
+                db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
@@ -183,15 +201,15 @@ class Store:
         """
         with self._transaction() as db:
             rows = db.execute(
-                "SELECT r.id, u.username, u.password, r.class_id, r.starts_at "
+                "SELECT r.id, u.username, u.password, r.class_id, r.class_name, r.starts_at "
                 "FROM requests r JOIN users u ON u.id = r.user_id "
                 "WHERE r.status = ? AND r.starts_at <= ? AND NOT u.blocked "
                 "ORDER BY u.username = ? DESC, r.id",
                 (PENDING, until.isoformat(), self.admin),
             ).fetchall()
         return [
-            Request(id_, username, password, class_id, datetime.fromisoformat(starts_at))
-            for id_, username, password, class_id, starts_at in rows
+            Request(id_, username, password, class_id, class_name, datetime.fromisoformat(starts_at))
+            for id_, username, password, class_id, class_name, starts_at in rows
         ]
 
     def active_requests(self, since: datetime) -> list[UserRequest]:
@@ -218,3 +236,36 @@ class Store:
         """Record the result of a request."""
         with self._transaction() as db:
             db.execute("UPDATE requests SET status = ?, detail = ? WHERE id = ?", (status, detail, request_id))
+
+    def log_booking(self, happened_at: datetime, request: Request, status: str, detail: str) -> None:
+        """Record an attempt to book a class. It is still pending if it will be repeated."""
+        self._log(happened_at, request.username, status, detail, request.class_name, request.starts_at.isoformat())
+
+    def log_download(self, happened_at: datetime, username: str, status: str, detail: str) -> None:
+        """Record an attempt to read the schedule with the account of a user."""
+        self._log(happened_at, username, status, detail, None, None)
+
+    def _log(self, happened_at: datetime, username: str, *values: str | None) -> None:
+        """Add an entry and drop the old ones. Nothing is kept about a user who has just been deleted."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM log WHERE happened_at < ?", ((happened_at - LOG_KEPT).isoformat(),))
+            db.execute(
+                "INSERT INTO log (happened_at, username, status, detail, class_name, starts_at) "
+                "SELECT ?, username, ?, ?, ?, ? FROM users WHERE username = ?",
+                (happened_at.isoformat(), *values, username),
+            )
+
+    def log(self, bookings: bool) -> list[dict]:
+        """Return the latest attempts to book, or to read the schedule, the newest first."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT * FROM log WHERE (class_name IS NOT NULL) = ? ORDER BY id DESC LIMIT ?", (bookings, LOG_SHOWN)
+            ).fetchall()
+        return [
+            {
+                **row,
+                "happened_at": datetime.fromisoformat(row["happened_at"]),
+                "starts_at": row["starts_at"] and datetime.fromisoformat(row["starts_at"]),
+            }
+            for row in rows
+        ]

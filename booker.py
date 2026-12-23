@@ -12,8 +12,8 @@ import requests
 from cryptography.fernet import InvalidToken
 
 import aimharder
-from aimharder import AimHarder, LoginError, SessionExpired
-from store import BOOKED, FAILED, WAITLISTED, Request, Store
+from aimharder import AimHarder, LoginError, SessionExpired, explain
+from store import BOOKED, FAILED, PENDING, WAITLISTED, Request, Store
 
 BOX_TIMEZONE = ZoneInfo("Europe/Madrid")
 OPENS_BEFORE = timedelta(days=3)
@@ -101,7 +101,7 @@ class Booker:
             opens_in = (starts_at - OPENS_BEFORE - box_now()).total_seconds()
             if box_now() >= starts_at:
                 for request in waiting:
-                    self.store.finish(request.id, FAILED, "La clase ha empezado sin poder reservarla")
+                    self._finish(request, FAILED, "La clase ha empezado sin poder reservarla")
             elif opens_in > 0:
                 self._prepare(waiting, sessions)
                 time.sleep(min(POLL_SECONDS, opens_in))
@@ -148,6 +148,7 @@ class Booker:
             errors[request.id] = errors.get(request.id, 0) + 1
             LOGGER.warning("Error %s in request %s: %s", errors[request.id], request.id, type(error).__name__)
             LOGGER.debug(STACK_TRACE, exc_info=True)
+            self.store.log_booking(box_now(), request, PENDING, explain(error))
             finished = False
         if not finished:
             time.sleep(RETRY_SECONDS if ready else SLOW_RETRY_SECONDS)
@@ -164,16 +165,22 @@ class Booker:
         code = answer.get("bookState")
         LOGGER.debug("Request %s: bookState %s", request.id, code)
         if code == aimharder.TOO_EARLY:
+            self.store.log_booking(box_now(), request, PENDING, "Todavía no estaba abierta")
             return False
         if code in RESULTS:
-            self.store.finish(request.id, RESULTS[code])
+            self._finish(request, RESULTS[code])
         else:
             reason = REASONS.get(code) or answer.get("errorMssg") or f"Respuesta desconocida: {code}"
-            self.store.finish(request.id, FAILED, reason.replace("<br>", " "))
+            self._finish(request, FAILED, reason.replace("<br>", " "))
         return True
 
     def _fail(self, request: Request, error: LoginError) -> None:
         """Record a request that cannot go on without the user signing in again."""
         LOGGER.warning("Request %s failed: %s", request.id, error)
         LOGGER.debug(STACK_TRACE, exc_info=True)
-        self.store.finish(request.id, FAILED, str(error))
+        self._finish(request, FAILED, str(error))
+
+    def _finish(self, request: Request, status: str, detail: str = "") -> None:
+        """Record the result of a request, also in the log."""
+        self.store.finish(request.id, status, detail)
+        self.store.log_booking(box_now(), request, status, detail)

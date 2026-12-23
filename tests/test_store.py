@@ -8,7 +8,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from conftest import ADMIN
-from store import BOOKED, FAILED, PENDING, Store
+from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
 CLASS_ID = 10
@@ -179,3 +179,46 @@ def test_the_admin_cannot_be_blocked_or_deleted(store):
     # Asserts
     assert store.user(ADMIN)["blocked"] == 0
     assert len(store.user_requests(admin_id, since=STARTS)) == 1
+
+
+def test_the_log_keeps_the_latest_days_and_shows_the_newest_first(store):
+    # Data
+    store.save_user("ana", PASSWORD)
+    old, recent = STARTS - LOG_KEPT - timedelta(seconds=1), STARTS - LOG_KEPT
+
+    # Invoke method
+    for moment in (old, recent, STARTS):
+        store.log_download(moment, "ana", DOWNLOADED, "")
+
+    # Asserts
+    assert [entry["happened_at"] for entry in store.log(bookings=False)] == [STARTS, recent]
+
+
+def test_the_log_shows_a_limited_number_of_entries(store):
+    # Data
+    store.save_user("ana", PASSWORD)
+
+    # Invoke method
+    for _ in range(LOG_SHOWN + 1):
+        store.log_download(STARTS, "ana", DOWNLOADED, "")
+
+    # Asserts
+    assert len(store.log(bookings=False)) == LOG_SHOWN
+
+
+def test_deleting_a_user_deletes_their_log_and_nothing_is_added_later(store):
+    # Data
+    ana, luis = store.save_user("ana", PASSWORD), store.save_user("luis", PASSWORD)
+    for user_id in (ana, luis):
+        store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
+    requests = store.pending(until=STARTS)
+    for request in requests:
+        store.log_booking(STARTS, request, BOOKED, "")
+
+    # Invoke method
+    store.delete_user(ana)
+    store.log_booking(STARTS, requests[0], BOOKED, "")
+
+    # Asserts
+    [entry] = store.log(bookings=True)
+    assert (entry["username"], entry["class_name"], entry["starts_at"]) == ("luis", CLASS_NAME, STARTS)
