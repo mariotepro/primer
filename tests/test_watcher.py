@@ -7,8 +7,8 @@ import pytest
 import requests
 
 from aimharder import LoginError, SessionExpired
-from conftest import ADMIN, box_class
-from watcher import CHANGED, DAYS_AHEAD, LOST, SETTLE_SECONDS, Watcher, next_turn
+from conftest import ADMIN, box_class, set_status
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, SETTLE_SECONDS, Watcher, next_turn
 
 NOW = datetime(2027, 1, 4, 12, 0)
 STARTS = datetime(2027, 1, 7, 19, 0)
@@ -35,7 +35,7 @@ def ask(store, username=ANA, status="pending"):
     """Create the user and a request with the given status."""
     user_id = store.save_user(username, "buena")
     store.add_request(user_id, WOD_ID, WOD, STARTS)
-    store.finish(1, status)
+    set_status(store, 1, status)
     return user_id
 
 
@@ -250,7 +250,7 @@ def test_a_password_changed_meanwhile_is_not_rejected(store, aimharder):
     watcher = Watcher(store)
 
     # Mock methods
-    def reject_old_password(username, _):
+    def reject_old_password(username, *_):
         store.save_user(username, "nueva")
         raise LoginError
 
@@ -300,6 +300,7 @@ def test_blocked_users_are_not_signed_in(store, aimharder):
         ("booked", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("waitlisted", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("booked", box_class(WOD_ID, "19", WOD), ("failed", LOST)),
+        ("waitlisted", box_class(WOD_ID, "19", WOD), ("failed", LOST_WAITING)),
         ("booked", box_class(WOD_ID, "19", WOD, cancelled_id=5, book_state=1), ("failed", CHANGED)),
         ("booked", box_class(99, "19", "CORE"), ("failed", LOST)),
         ("booked", box_class(WOD_ID, "20", WOD), ("failed", CHANGED)),
@@ -324,7 +325,7 @@ def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     user_id = ask(store, status="booked")
     other_day = datetime(2027, 1, 14, 19, 0)
     store.add_request(user_id, WOD_ID, WOD, other_day)
-    store.finish(2, "booked")
+    set_status(store, 2, "booked")
 
     # Mock methods
     aimharder.return_value.classes.side_effect = lambda day: [
@@ -374,6 +375,20 @@ def test_pending_requests_of_changed_classes_fail(store, aimharder, classes, aft
 
     # Asserts
     assert result(store, user_id) == after
+
+
+def test_a_lost_place_is_told_to_the_user(store, aimharder):
+    # Data
+    user_id = ask(store, status="booked")
+
+    # Mock methods
+    aimharder.return_value.classes.side_effect = only_on_day(box_class(WOD_ID, "19", WOD))
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    assert [f["detail"] for f in store.unseen_failures(user_id)] == [LOST]
 
 
 def test_pending_requests_are_kept_while_there_is_no_schedule(store, aimharder):

@@ -3,6 +3,7 @@
 import sqlite3
 from concurrent.futures import Future
 from datetime import datetime, timedelta
+from itertools import pairwise
 from threading import Event
 from unittest.mock import Mock, patch
 
@@ -11,7 +12,7 @@ import requests
 
 import booker
 from aimharder import BOOKED, FULL, TOO_EARLY, WAITLISTED, LoginError, SessionExpired
-from booker import Booker
+from booker import MAX_REJECTIONS, SIGN_IN_REJECTED, PENALIZED, REJECTION_WAIT, Booker
 from conftest import ADMIN
 from store import PENALTY_LASTS
 
@@ -34,7 +35,7 @@ class FakeBox:
         """Move the clock forward."""
         self.time += timedelta(seconds=seconds)
 
-    def sign_in(self, username, password):
+    def sign_in(self, username, password, _):
         """Return a mocked client of this box."""
         if self.sign_in_errors:
             raise self.sign_in_errors.pop(0)
@@ -245,8 +246,13 @@ def test_rejections_are_logged_with_their_reason(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    [entry] = store.log(bookings=True)
-    assert (entry["status"], entry["detail"]) == ("failed", "Usuario o contraseña incorrectos")
+    log = [(e["happened_at"], e["status"], e["detail"]) for e in store.log(bookings=True)]
+    reason, start = "Usuario o contraseña incorrectos", OPENS - timedelta(seconds=30)
+    assert log == [
+        (start + 2 * REJECTION_WAIT, "failed", reason),
+        (start + REJECTION_WAIT, "pending", reason),
+        (start, "pending", reason),
+    ]
 
 
 @pytest.mark.parametrize("seconds_to_open", [30, 0])
@@ -259,7 +265,7 @@ def test_wrong_password_fails_before_and_after_opening(store, box, seconds_to_op
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert results(store) == {"ana": ("failed", "Usuario o contraseña incorrectos")}
+    assert results(store) == {"ana": ("failed", SIGN_IN_REJECTED)}
 
 
 def test_changed_encryption_key_fails(store, box):
@@ -272,15 +278,14 @@ def test_changed_encryption_key_fails(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert results(store) == {"ana": ("failed", "La clave de cifrado ha cambiado: vuelve a entrar")}
+    assert results(store) == {"ana": ("failed", SIGN_IN_REJECTED)}
 
 
 @pytest.mark.parametrize(
     ("answer", "detail"),
     [
-        ({"bookState": FULL}, "La clase está llena"),
-        ({"bookState": -12, "errorMssg": "No se puede.<br>Espera"}, "No se puede. Espera"),
-        ({"bookState": -99}, "Respuesta desconocida: -99"),
+        ({"bookState": FULL}, "La clase está llena y su lista de espera también. Elige otra clase"),
+        ({"bookState": -12, "errorMssg": "No se puede.<br>Espera"}, "AimHarder dice: «No se puede. Espera»"),
     ],
 )
 def test_rejected_booking_keeps_the_reason(store, box, answer, detail):
@@ -295,6 +300,141 @@ def test_rejected_booking_keeps_the_reason(store, box, answer, detail):
 
     # Asserts
     assert results(store) == {"ana": ("failed", detail)}
+
+
+@pytest.mark.parametrize("answer", [{}, {"bookState": -99}])
+def test_an_unknown_answer_does_not_give_up_the_class(store, box, answer):
+    # Data
+    ask(store, "ana")
+
+    # Mock methods
+    box.book = Mock(side_effect=[answer, {"bookState": BOOKED}])
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert box.book.call_count == 2
+    assert results(store) == {"ana": ("booked", "")}
+
+
+@pytest.mark.parametrize("seconds_to_open", [30, 0])
+def test_a_password_rejected_by_mistake_does_not_give_up_the_class(store, box, seconds_to_open):
+    # Data
+    ask(store, "ana")
+    box.time = OPENS - timedelta(seconds=seconds_to_open)
+    box.sign_in_errors = [LoginError("Usuario o contraseña incorrectos")] * (MAX_REJECTIONS - 1)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert results(store) == {"ana": ("booked", "")}
+    assert store.unseen_failures(1) == []
+
+
+def test_the_others_do_not_wait_for_who_is_rejected(store, box):
+    # Data
+    ask(store, ADMIN, "ana")
+    box.time = OPENS
+    box.sign_in_errors = [LoginError("Usuario o contraseña incorrectos")]
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert box.calls == [("ana", OPENS), (ADMIN, OPENS + REJECTION_WAIT)]
+
+
+def test_after_a_while_it_insists_less(store, box):
+    # Data
+    ask(store, "ana")
+    box.opens = OPENS + booker.INSIST_FOR + timedelta(minutes=1)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    moments = [moment for _, moment in box.calls]
+    waits = [(after - before).total_seconds() for before, after in pairwise(moments)]
+    assert waits == [booker.RETRY_SECONDS] * 300 + [booker.SLOW_RETRY_SECONDS] * 2
+    assert results(store) == {"ana": ("booked", "")}
+
+
+def test_a_place_got_before_restarting_is_not_booked_again(store, box):
+    # Data
+    ask(store, "ana")
+    box.time, box.booked = OPENS + timedelta(seconds=5), {"ana": BOOKED}
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert box.calls == []
+    assert results(store) == {"ana": ("booked", "")}
+
+
+@pytest.mark.parametrize(
+    ("answer", "simple", "technical"),
+    [
+        (
+            {"bookState": FULL},
+            "La clase está llena y su lista de espera también. Elige otra clase",
+            "La clase está llena y su lista de espera también. Elige otra clase (bookState -1)",
+        ),
+        ({"bookState": -12, "errorMssg": "Penalización"}, PENALIZED, "Penalización (bookState -12)"),
+    ],
+)
+def test_the_user_reads_simple_words_and_the_admin_the_technical_reason(store, box, answer, simple, technical):
+    # Data
+    ask(store, "ana")
+
+    # Mock methods
+    box.book = Mock(return_value=answer)
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    assert [f["detail"] for f in store.unseen_failures(1)] == [simple]
+    assert [e["detail"] for e in store.log(bookings=True)] == [technical]
+
+
+@pytest.mark.parametrize("answer", [{"bookState": BOOKED}, {"bookState": FULL}])
+def test_a_request_removed_while_booking_does_not_change_the_one_that_gets_its_id(store, box, answer):
+    # Data
+    ask(store, "ana")
+    luis, later = store.save_user("luis", PASSWORD), STARTS + timedelta(days=5)
+
+    # Mock methods
+    def replace_request(_):
+        store.remove_request(1, 1)
+        store.add_request(luis, CLASS_ID + 1, "CORE", later)
+        return answer
+
+    box.book = replace_request
+
+    # Invoke method
+    Booker(store, Event()).book_class(CLASS_ID, STARTS)
+
+    # Asserts
+    [request] = store.user_requests(luis, since=OPENS)
+    assert (request["id"], request["status"]) == (1, "pending")
+    assert store.unseen_failures(luis) == []
+
+
+def test_an_error_starting_a_class_reaches_the_caller(store, box):
+    # Data
+    ask(store, "ana")
+    service = Booker(store, Event())
+
+    # Mock methods
+    with patch("booker.ThreadPoolExecutor.submit", side_effect=RuntimeError), pytest.raises(RuntimeError):
+        # Invoke method
+        service.run()
+
+    # Asserts
+    assert results(store) == {"ana": ("pending", "")}
 
 
 def test_a_penalized_request_is_booked_when_the_penalty_ends(store, box):
@@ -314,7 +454,7 @@ def test_a_penalized_request_is_booked_when_the_penalty_ends(store, box):
     service.book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert (waiting["status"], waiting["detail"]) == ("pending", "Penalización en curso")
+    assert (waiting["status"], waiting["detail"]) == ("pending", PENALIZED)
     assert waiting["retry_at"] == OPENS + PENALTY_LASTS
     assert due_before == []
     assert results(store) == {ADMIN: ("booked", ""), "ana": ("booked", "")}
@@ -353,7 +493,7 @@ def test_a_penalty_that_ends_after_the_class_starts_is_a_rejection(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    detail = "Penalización en curso. La penalización acaba después de la clase"
+    detail = f"{PENALIZED}, y no acaba antes de esta clase"
     assert results(store) == {"ana": ("failed", detail)}
 
 
@@ -366,7 +506,9 @@ def test_gives_up_when_the_class_starts(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert results(store) == {"ana": ("failed", "La clase ha empezado sin poder reservarla")}
+    assert results(store) == {
+        "ana": ("failed", "Lo hemos intentado hasta que ha empezado la clase, pero no hemos conseguido plaza")
+    }
 
 
 def test_run_keeps_going_after_unexpected_errors(store, box):
@@ -403,6 +545,19 @@ def test_a_class_is_not_started_twice(store, box):
 
     # Asserts
     assert pool.submit.call_count == 1
+
+
+def test_an_answer_that_cannot_be_saved_does_not_stop_the_booking(store):
+    # Data
+    record = booker.recorder(store, "ana")
+
+    # Mock methods
+    with patch.object(store, "save_answer", side_effect=sqlite3.OperationalError("locked")) as save:
+        # Invoke method
+        record("book", "7 20270107", "200 {}")
+
+    # Asserts
+    save.assert_called_once()
 
 
 def test_database_errors_do_not_stop_the_booker(store, box):

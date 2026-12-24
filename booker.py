@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from threading import Event
 from zoneinfo import ZoneInfo
@@ -12,7 +13,7 @@ import requests
 from cryptography.fernet import InvalidToken
 
 import aimharder
-from aimharder import AimHarder, LoginError, SessionExpired, explain
+from aimharder import AimHarder, LoginError, Recorder, SessionExpired, explain, quote
 from store import BOOKED, FAILED, PENDING, WAITLISTED, Request, Store
 
 BOX_TIMEZONE = ZoneInfo("Europe/Madrid")
@@ -24,20 +25,31 @@ RETRY_SECONDS = 2
 # After this many errors a request lets the others go ahead and is retried more slowly.
 MAX_ERRORS = 5
 SLOW_RETRY_SECONDS = 30
+# A class that does not open on time may take days, so the insistence does not last for ever.
+INSIST_FOR = timedelta(minutes=10)
+# AimHarder may reject a good password by mistake. Trying more times could make it block the account.
+MAX_REJECTIONS = 3
+REJECTION_WAIT = timedelta(seconds=10)
 MAX_PARALLEL_CLASSES = 8
 
 RESULTS = {aimharder.BOOKED: BOOKED, aimharder.WAITLISTED: WAITLISTED}
 REASONS = {
-    aimharder.FULL: "La clase está llena",
-    -2: "Tu tarifa no incluye esta clase",
-    -5: "Tienes un pago pendiente",
-    -7: "Ya es tarde para reservar esta clase",
-    -8: "Has llegado al máximo de reservas de esta clase en un día",
-    -9: "Has llegado al límite de clases de tu tarifa",
+    aimharder.FULL: "La clase está llena y su lista de espera también. Elige otra clase",
+    -2: "Tu tarifa no incluye esta clase. Elige otra o pregunta en el box",
+    -5: "Tienes un pago pendiente en el box. Cuando lo resuelvas, pulsa «Reintentar»",
+    -7: "El plazo para reservar esta clase ya ha terminado",
+    -8: "Ya tienes el máximo de reservas de esta clase para ese día",
+    -9: "Ya has usado todas las clases de tu tarifa. Si crees que es un error, pregunta en el box",
 }
 
 # AimHarder has no code of its own for penalties, so they are told by the text.
 PENALTY = "penalización"
+# What the users read, as the text of AimHarder is hard to understand.
+PENALIZED = "AimHarder no te deja reservar porque tienes una penalización"
+SIGN_IN_REJECTED = (
+    "AimHarder no ha aceptado tu contraseña. Cierra la sesión, entra con la correcta y pulsa «Reintentar»"
+)
+STARTED = "Lo hemos intentado hasta que ha empezado la clase, pero no hemos conseguido plaza"
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -50,13 +62,47 @@ def box_now() -> datetime:
     return datetime.now(BOX_TIMEZONE).replace(tzinfo=None)
 
 
+def recorder(store: Store, username: str) -> Recorder:
+    """Return how to save the answers to a user. It never fails, as a booking matters more than its record."""
+
+    def record(action: str, sent: str, answer: str) -> None:
+        """Save an answer."""
+        try:
+            store.save_answer(username, box_now(), action, sent, answer)
+        except sqlite3.Error as error:
+            LOGGER.warning("Could not save an answer: %s", error)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+
+    return record
+
+
 def sign_in(store: Store, username: str, encrypted_password: bytes) -> AimHarder:
     """Open a session with the stored password, raising LoginError if it no longer works."""
     try:
         password = store.fernet.decrypt(encrypted_password).decode()
     except InvalidToken:
         raise LoginError("La clave de cifrado ha cambiado: vuelve a entrar") from None
-    return AimHarder(username, password)
+    return AimHarder(username, password, recorder(store, username))
+
+
+@dataclass
+class Round:
+    """What has happened so far while booking a class."""
+
+    # Until when to retry quickly.
+    insist_until: datetime
+    # The class was already open, so the places may have been got before, for example if the app has just restarted.
+    is_late: bool
+    sessions: dict[str, AimHarder] = field(default_factory=dict)
+    # Errors in a row of each request.
+    errors: dict[int, int] = field(default_factory=dict)
+    # When AimHarder rejected the password of each user.
+    rejections: dict[str, list[datetime]] = field(default_factory=dict)
+
+    def ready(self, waiting: list[Request]) -> list[Request]:
+        """Leave out the users whose password has just been rejected, so that the others do not wait for them."""
+        latest = box_now() - REJECTION_WAIT
+        return [r for r in waiting if r.username not in self.rejections or self.rejections[r.username][-1] <= latest]
 
 
 class Booker:
@@ -70,10 +116,11 @@ class Booker:
     def run(self) -> None:
         """Book forever. Each class has its own thread, so classes opening together do not wait for each other."""
         running: dict[ClassKey, Future] = {}
-        with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CLASSES) as pool:
-            while True:
-                self._start_due_classes(pool, running)
-                time.sleep(POLL_SECONDS)
+        # Without "with", which would wait for the classes being booked before letting an error out.
+        pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_CLASSES)
+        while True:
+            self._start_due_classes(pool, running)
+            time.sleep(POLL_SECONDS)
 
     def _start_due_classes(self, pool: ThreadPoolExecutor, running: dict[ClassKey, Future]) -> None:
         """Start the classes about to open that are not already being booked."""
@@ -98,18 +145,20 @@ class Booker:
 
     def book_class(self, class_id: int, starts_at: datetime) -> None:
         """Serve the requests of a class one at a time, so that nobody gets ahead of the admin."""
-        sessions: dict[str, AimHarder] = {}
-        errors: dict[int, int] = {}
+        now, opens = box_now(), starts_at - OPENS_BEFORE
+        progress = Round(insist_until=max(now, opens) + INSIST_FOR, is_late=now > opens)
         while waiting := [r for r in self._due() if (r.class_id, r.starts_at) == (class_id, starts_at)]:
-            opens_in = (starts_at - OPENS_BEFORE - box_now()).total_seconds()
+            opens_in = (opens - box_now()).total_seconds()
             if box_now() >= starts_at:
                 for request in waiting:
-                    self._finish(request, FAILED, "La clase ha empezado sin poder reservarla")
+                    self._finish(request, FAILED, STARTED)
             elif opens_in > 0:
-                self._prepare(waiting, sessions)
+                self._prepare(progress.ready(waiting), progress)
                 time.sleep(min(POLL_SECONDS, opens_in))
+            elif ready := progress.ready(waiting):
+                self._serve_next(ready, progress)
             else:
-                self._serve_next(waiting, sessions, errors)
+                time.sleep(POLL_SECONDS)
         self.round_over.set()
 
     def _due(self) -> list[Request]:
@@ -117,52 +166,56 @@ class Booker:
         now = box_now()
         return self.store.pending(now + OPENS_BEFORE + PREPARE_BEFORE, now)
 
-    def _prepare(self, waiting: list[Request], sessions: dict[str, AimHarder]) -> None:
+    def _prepare(self, waiting: list[Request], progress: Round) -> None:
         """Sign in the users ahead of the opening time."""
         for request in waiting:
             try:
-                self._session(request, sessions)
+                self._session(request, progress)
             except LoginError as error:
-                self._fail(request, error)
+                self._reject_sign_in(request, progress, error)
             except (requests.RequestException, ConnectionError) as error:
                 LOGGER.warning("Could not prepare request %s: %s", request.id, type(error).__name__)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
 
-    def _session(self, request: Request, sessions: dict[str, AimHarder]) -> AimHarder:
+    def _session(self, request: Request, progress: Round) -> AimHarder:
         """Return the user's session, signing in if there is none."""
-        if request.username not in sessions:
-            sessions[request.username] = sign_in(self.store, request.username, request.encrypted_password)
-        return sessions[request.username]
+        if request.username not in progress.sessions:
+            client = sign_in(self.store, request.username, request.encrypted_password)
+            progress.sessions[request.username] = client
+            progress.rejections.pop(request.username, None)
+        return progress.sessions[request.username]
 
-    def _serve_next(self, waiting: list[Request], sessions: dict[str, AimHarder], errors: dict[int, int]) -> None:
+    def _serve_next(self, waiting: list[Request], progress: Round) -> None:
         """Try the first request that is not stuck in errors, and wait if it has to be repeated."""
+        errors = progress.errors
         ready = [r for r in waiting if errors.get(r.id, 0) < MAX_ERRORS]
         # When all are stuck, the one with fewest errors goes first, so that they take turns.
         request = ready[0] if ready else min(waiting, key=lambda r: errors[r.id])
         try:
-            finished = self._attempt(request, sessions, check_first=request.id in errors)
+            finished = self._attempt(request, progress, check_first=progress.is_late or request.id in errors)
             # Only errors in a row count.
             errors.pop(request.id, None)
         except LoginError as error:
-            self._fail(request, error)
+            self._reject_sign_in(request, progress, error)
             finished = True
         except (SessionExpired, requests.RequestException, ConnectionError) as error:
-            sessions.pop(request.username, None)
+            progress.sessions.pop(request.username, None)
             errors[request.id] = errors.get(request.id, 0) + 1
             LOGGER.warning("Error %s in request %s: %s", errors[request.id], request.id, type(error).__name__)
             LOGGER.debug(STACK_TRACE, exc_info=True)
             self.store.log_booking(box_now(), request, PENDING, explain(error))
             finished = False
         if not finished:
-            time.sleep(RETRY_SECONDS if ready else SLOW_RETRY_SECONDS)
+            insist = ready and box_now() < progress.insist_until
+            time.sleep(RETRY_SECONDS if insist else SLOW_RETRY_SECONDS)
 
-    def _attempt(self, request: Request, sessions: dict[str, AimHarder], check_first: bool) -> bool:
+    def _attempt(self, request: Request, progress: Round, check_first: bool) -> bool:
         """Try to book and record the result. Return False if the class is not open yet."""
-        client = self._session(request, sessions)
+        client = self._session(request, progress)
         day = request.starts_at.date()
         state = None
         if check_first:
-            # After an error the booking may have been made, so look before repeating it.
+            # The booking may have been made before, so look before repeating it.
             state = next((c["bookState"] for c in client.classes(day) if c["id"] == request.class_id), None)
         answer = {"bookState": state} if state in RESULTS else client.book(request.class_id, day)
         code = answer.get("bookState")
@@ -176,26 +229,35 @@ class Booker:
             if code == aimharder.BOOKED:
                 self.store.end_penalty(request.username)
         else:
-            reason = REASONS.get(code) or answer.get("errorMssg") or f"Respuesta desconocida: {code}"
-            self._reject(request, reason.replace("<br>", " "))
+            message = answer.get("errorMssg")
+            reason = REASONS.get(code) or quote(message)
+            if not reason:
+                # It may be a passing failure, so the class is not given up.
+                raise ConnectionError(f"Respuesta desconocida: {code}")
+            self._reject(request, reason, f"{message or reason} (bookState {code})")
         return True
 
-    def _reject(self, request: Request, reason: str) -> None:
+    def _reject(self, request: Request, reason: str, technical: str) -> None:
         """Record why a class was not booked. If it is a penalty, try again when it ends."""
         if PENALTY not in reason.lower():
-            self._finish(request, FAILED, reason)
-        elif self.store.penalize(request, box_now(), reason):
-            self.store.log_booking(box_now(), request, PENDING, reason)
+            self._finish(request, FAILED, reason, technical)
+        elif self.store.penalize(request, box_now(), PENALIZED):
+            self.store.log_booking(box_now(), request, PENDING, technical)
         else:
-            self._finish(request, FAILED, f"{reason}. La penalización acaba después de la clase")
+            self._finish(request, FAILED, f"{PENALIZED}, y no acaba antes de esta clase", technical)
 
-    def _fail(self, request: Request, error: LoginError) -> None:
-        """Record a request that cannot go on without the user signing in again."""
-        LOGGER.warning("Request %s failed: %s", request.id, error)
+    def _reject_sign_in(self, request: Request, progress: Round, error: LoginError) -> None:
+        """Record that a user could not sign in, and give up when it has happened several times."""
+        rejections = progress.rejections.setdefault(request.username, [])
+        rejections.append(box_now())
+        LOGGER.warning("Rejection %s in request %s: %s", len(rejections), request.id, error)
         LOGGER.debug(STACK_TRACE, exc_info=True)
-        self._finish(request, FAILED, str(error))
+        if len(rejections) >= MAX_REJECTIONS:
+            self._finish(request, FAILED, SIGN_IN_REJECTED, str(error))
+        else:
+            self.store.log_booking(box_now(), request, PENDING, str(error))
 
-    def _finish(self, request: Request, status: str, detail: str = "") -> None:
-        """Record the result of a request, also in the log."""
-        self.store.finish(request.id, status, detail)
-        self.store.log_booking(box_now(), request, status, detail)
+    def _finish(self, request: Request, status: str, detail: str = "", technical: str = "") -> None:
+        """Record the result of a request, also in the log. The admin reads there the technical reason, if any."""
+        self.store.finish(request, status, detail)
+        self.store.log_booking(box_now(), request, status, technical or detail)

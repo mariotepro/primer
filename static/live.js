@@ -85,7 +85,7 @@ async function ask(place, address, options) {
     await show(await fetch(address, options), parts);
   } catch (error) {
     console.debug("Could not send the button", error);
-    notify("No se ha podido conectar. Inténtalo otra vez.");
+    notify("No hay conexión con Prímer. Comprueba tu internet y prueba otra vez.");
   } finally {
     place.ariaBusy = null;
   }
@@ -111,7 +111,7 @@ async function check() {
 
 document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (!form.closest("[data-live], dialog")) return;
+  if (!form.closest("[data-live]") && !dialog.contains(form)) return;
   event.preventDefault();
   await ask(form, form.action, { method: "POST", body: new FormData(form, event.submitter) });
 });

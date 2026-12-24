@@ -10,7 +10,7 @@ import requests
 
 from aimharder import LoginError, SessionExpired, explain, start_time
 from booker import RESULTS, box_now, sign_in
-from store import DOWNLOADED, FAILED, PENDING, Store, UserRequest
+from store import DOWNLOADED, FAILED, PENDING, WAITLISTED, Store, UserRequest
 
 DAYS_AHEAD = 15
 REFRESH_EVERY = timedelta(minutes=30)
@@ -22,8 +22,9 @@ SETTLE_SECONDS = 5
 # What is common to all users: bookState is left out because it belongs to who asks.
 SHARED_FIELDS = ("id", "timeid", "time", "className", "boxName", "ocupation", "limit", "cancelledId")
 
-CHANGED = "La clase se ha anulado o ha cambiado de hora"
-LOST = "Ya no tienes plaza en AimHarder"
+CHANGED = "El box ha anulado la clase o la ha cambiado de hora. Mira el horario"
+LOST = "Tenías plaza, pero ya no aparece en AimHarder. Si la quieres, pulsa «Reintentar»"
+LOST_WAITING = "Estabas en la lista de espera, pero ya no apareces en AimHarder. Si la quieres, pulsa «Reintentar»"
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -138,7 +139,8 @@ class Watcher:
             return
         day = request.starts_at.date()
         moved = item is None and any(key[0] == request.class_id and key[1].date() == day for key in found)
-        self.store.change_status(request, FAILED, CHANGED if cancelled or moved else LOST)
+        lost = LOST_WAITING if request.status == WAITLISTED else LOST
+        self.store.change_status(request, FAILED, CHANGED if cancelled or moved else lost)
 
     def _drop_changed(self, pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""

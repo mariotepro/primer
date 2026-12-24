@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 from cryptography.fernet import Fernet
 
-from conftest import ADMIN, box_class
+from conftest import ADMIN, box_class, set_status
 from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENALTY_LASTS, PENDING, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
@@ -58,7 +58,7 @@ def test_asking_again_reopens_the_request(store, status):
     # Data
     user_id = store.save_user("ana", PASSWORD)
     store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
-    store.finish(1, status, "motivo")
+    set_status(store, 1, status, "motivo")
 
     # Invoke method
     store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
@@ -85,7 +85,7 @@ def test_only_own_requests_without_a_place_are_removed(store, owner, status, lef
     # Data
     user_id = store.save_user("ana", PASSWORD)
     store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
-    store.finish(1, status)
+    set_status(store, 1, status)
 
     # Invoke method
     store.remove_request(owner, 1)
@@ -110,7 +110,7 @@ def test_a_status_that_changed_meanwhile_is_not_overwritten(store):
     user_id = store.save_user("ana", PASSWORD)
     store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
     [seen_pending] = store.active_requests(since=STARTS)
-    store.finish(1, BOOKED)
+    set_status(store, 1, BOOKED)
 
     # Invoke method
     store.change_status(seen_pending, FAILED, "motivo")
@@ -118,6 +118,60 @@ def test_a_status_that_changed_meanwhile_is_not_overwritten(store):
     # Asserts
     [request] = store.user_requests(user_id, since=STARTS)
     assert (request["status"], request["detail"]) == (BOOKED, "")
+
+
+def test_a_penalty_does_not_postpone_the_request_that_gets_the_id_of_a_removed_one(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
+    [request] = store.pending(until=STARTS, now=STARTS)
+    store.remove_request(user_id, request.id)
+    store.add_request(user_id, CLASS_ID + 1, CLASS_NAME, STARTS)
+
+    # Invoke method
+    postponed = store.penalize(request, STARTS - 2 * PENALTY_LASTS, "Penalización en curso")
+
+    # Asserts
+    assert not postponed
+    assert store.user_requests(user_id, since=STARTS)[0]["retry_at"] is None
+
+
+def test_failures_are_unseen_until_the_user_reads_them_or_asks_again(store):
+    # Data
+    ana, luis = store.save_user("ana", PASSWORD), store.save_user("luis", PASSWORD)
+    for class_id in range(3):
+        store.add_request(ana, class_id, CLASS_NAME, STARTS)
+    for request in store.pending(until=STARTS, now=STARTS):
+        store.finish(request, FAILED, "motivo")
+
+    # Invoke method
+    store.mark_seen(luis, [1])
+    store.mark_seen(ana, [2])
+    store.add_request(ana, 2, CLASS_NAME, STARTS)
+
+    # Asserts
+    assert [(f["id"], f["detail"]) for f in store.unseen_failures(ana)] == [(1, "motivo")]
+    assert store.unseen_failures(luis) == []
+
+
+def test_equal_answers_are_counted_and_deleted_with_the_user(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    later = STARTS + timedelta(seconds=2)
+
+    # Invoke method
+    for username, moment, answer in (("ana", STARTS, "a"), ("ana", later, "a"), ("ana", later, "b"), ("x", later, "a")):
+        store.save_answer(username, moment, "book", "7 20270107", answer)
+    with store._transaction() as db:
+        saved = [tuple(row) for row in db.execute("SELECT username, answer, first_at, last_at, times FROM answers")]
+    store.delete_user(user_id)
+    with store._transaction() as db:
+        left = db.execute("SELECT count(*) FROM answers").fetchone()[0]
+
+    # Asserts
+    first, last = STARTS.isoformat(), later.isoformat()
+    assert saved == [("ana", "a", first, last, 2), ("ana", "b", last, last, 1)]
+    assert left == 0
 
 
 def test_databases_of_the_first_version_are_updated(tmp_path):

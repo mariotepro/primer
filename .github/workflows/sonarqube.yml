@@ -24,7 +24,8 @@ jobs:
       - name: Test
         run: |
           pip install --only-binary :all: --require-hashes -r requirements-dev.txt
-          pytest --cov --cov-report=xml
+          playwright install --with-deps chromium
+          pytest -n 4 --cov --cov-report=xml
       - name: Analyze
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:

@@ -10,18 +10,18 @@
 </form>
 
 <h2>Cuenta de AimHarder</h2>
-<p>Entras con <strong>{{ g.user.username }}</strong>. Si cambias la contraseña en AimHarder, cierra la sesión y vuelve a entrar con la nueva.</p>
+<p>Tu cuenta es <strong>{{ g.user.username }}</strong>. Si cambias la contraseña en AimHarder, cierra la sesión aquí y entra con la nueva. Si no, Prímer no podrá reservar por ti.</p>
 
 <h2>Borrar la cuenta</h2>
 {% if g.is_admin %}
 <p>La cuenta del administrador no se puede borrar.</p>
 {% else %}
-<p>Se eliminan tus datos y tus peticiones, y Prímer deja de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
+<p>Borraremos tus datos y las clases que has pedido, y Prímer dejará de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
 <details class="actions">
   <summary>Borrar mi cuenta y mis datos</summary>
   <form method="post" action="{{ url_for('site.delete_account') }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="danger">Borrar definitivamente</button>
+    <button class="danger">Borrar para siempre</button>
   </form>
 </details>
 {% endif %}

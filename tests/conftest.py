@@ -4,6 +4,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from store import Store
+from world import World
 
 ADMIN = "admin@box.es"
 BOOKING_ID = 77
@@ -30,3 +31,22 @@ def box_class(class_id, hour, name, cancelled_id=None, book_state=None):
         "idres": None if book_state is None else BOOKING_ID,
         "cancelledId": cancelled_id,
     }
+
+
+def set_status(store, request_id, status, detail=""):
+    """Change the status of a request without booking it."""
+    with store._transaction() as db:
+        db.execute("UPDATE requests SET status = ?, detail = ? WHERE id = ?", (status, detail, request_id))
+
+
+@pytest.fixture
+def world(tmp_path):
+    """The whole app just started, a Monday at 7:00, against the simulated AimHarder."""
+    new_world = World(tmp_path)
+    try:
+        new_world.start()
+        yield new_world
+    finally:
+        new_world.stop()
+        new_world.box.close()
+        new_world.socket.close()

@@ -10,6 +10,7 @@
   <link rel="apple-touch-icon" href="{{ url_for('static', filename='logo.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   {% if g.user %}<script src="{{ url_for('static', filename='menu.js') }}" type="module"></script>{% endif %}
+  {% if unseen_failures %}<script src="{{ url_for('static', filename='failures.js') }}" type="module"></script>{% endif %}
   {% block scripts %}{% endblock %}
 </head>
 <body>
@@ -41,7 +42,7 @@
               <span>{{ account.name or "Sin nombre" }}<small>{{ account.username }}</small></span>
             </button>
             {% endfor %}
-            <a href="{{ url_for('site.sign_in', otra=1) }}"><span class="initial" aria-hidden="true">+</span>Abrir sesión con otra cuenta</a>
+            <a href="{{ url_for('site.sign_in', otra=1) }}"><span class="initial" aria-hidden="true">+</span>Entrar con otra cuenta</a>
           </form>
         </details>
         {% else %}
@@ -54,7 +55,7 @@
         <hr>
         {% endif %}
         <a href="{{ url_for('site.info') }}">Datos que guardamos</a>
-        <a href="{{ url_for('site.about') }}">Acerca de</a>
+        <a href="{{ url_for('site.about') }}">Acerca de Prímer</a>
         <form method="post" action="{{ url_for('site.sign_out') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="sign-out">Cerrar sesión{% if g.accounts | length > 1 %} de {{ g.user.name or g.user.username }}{% endif %}</button></form>
       </nav>
       {% endif %}
@@ -63,5 +64,27 @@
     {% for message in get_flashed_messages() %}<p class="notice" role="alert">{{ message }}</p>{% endfor %}
     {% block content %}{% endblock %}
   </main>
+  {% if unseen_failures %}
+  <dialog id="failures" open aria-labelledby="failures-title">
+    <h1 id="failures-title">{{ failures_title }} {{ "esta clase" if unseen_failures | length == 1 else "estas clases" }}</h1>
+    <ul class="list">
+      {% for item in unseen_failures %}
+      <li class="colored" style="--hue: {{ item.class_name | hue }}">
+        <div>
+          {{ item.starts_at | weekday }} {{ item.starts_at.strftime("%d/%m · %H:%M") }}
+          <strong>{{ item.class_name }}</strong>
+          {{ item.detail }}.
+          {% if item.retry_at and item.retry_at > now %}<small>Prímer volverá a intentarlo el {{ item.retry_at | weekday }} {{ item.retry_at.strftime("%d/%m a las %H:%M") }}. No tienes que hacer nada.</small>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    <form method="post" action="{{ url_for('site.dismiss_failures') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% for item in unseen_failures %}<input type="hidden" name="request_id" value="{{ item.id }}">{% endfor %}
+      <button>Entendido</button>
+    </form>
+  </dialog>
+  {% endif %}
 </body>
 </html>

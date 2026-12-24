@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import zlib
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Thread
@@ -27,15 +28,15 @@ from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError
 from werkzeug.wrappers import Response
 
-from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, start_time
-from booker import OPENS_BEFORE, Booker, box_now
+from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
+from booker import OPENS_BEFORE, Booker, box_now, recorder
 from booker import sign_in as open_session
 from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
-from watcher import DAYS_AHEAD, Watcher, place_status
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_status
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.16"
+VERSION = "1.17"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -64,11 +65,27 @@ SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
+ERROR_PAGE = "error.html"
 PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
 USERS = "site.panel.users"
 
-LATE = "Ya ha pasado el límite para cancelar. Si cancelas, pierdes la clase igualmente."
-BLOCKED = "Tu cuenta está bloqueada. Habla con el administrador."
+# What is lost when cancelling, and what is kept if it is not possible.
+LATE = {
+    BOOKED: "Ya ha pasado el plazo para cancelar. Si cancelas ahora, perderás tu plaza y la clase contará como usada.",
+    WAITLISTED: "Ya ha pasado el plazo para cancelar. Si cancelas ahora, perderás tu sitio en la lista de espera "
+    "y la clase contará como usada.",
+}
+NOT_CANCELLED = {
+    BOOKED: "AimHarder no ha cancelado la clase, así que sigues teniendo tu plaza. "
+    "Vuelve a probar o cancela en AimHarder.",
+    WAITLISTED: "AimHarder no ha cancelado la clase, así que sigues en la lista de espera. "
+    "Vuelve a probar o cancela en AimHarder.",
+}
+BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administrador."
+WRONG_SIGN_IN = "El correo o la contraseña no son correctos. Revísalos y vuelve a probar."
+CANNOT_SIGN_IN = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
+# Titles of the notice when all its classes were lost for the same reason.
+LOST_TITLES = {LOST: "Has perdido tu plaza en", LOST_WAITING: "Has perdido tu sitio en la lista de espera de"}
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -123,6 +140,14 @@ def hue(class_type: str) -> int:
     return HUES.get(class_type, zlib.crc32(class_type.encode()) % 360)
 
 
+@site.app_context_processor
+def failures() -> dict:
+    """Let every page tell the user which classes they have not got, until they say that they know."""
+    unseen = current_app.config["STORE"].unseen_failures(g.user["id"]) if "user" in g else []
+    title = failures_title({item["detail"] for item in unseen})
+    return {"unseen_failures": unseen, "failures_title": title, "now": box_now()}
+
+
 @site.before_request
 def require_user() -> Response | None:
     """Send to the sign-in page who has not signed in, is blocked or has a stored password that no longer works."""
@@ -140,7 +165,7 @@ def require_user() -> Response | None:
         return None
     answer = close_account()
     if user:
-        reason = BLOCKED if user["blocked"] else "Tu contraseña guardada ya no sirve. Vuelve a entrar."
+        reason = BLOCKED if user["blocked"] else "AimHarder ya no acepta tu contraseña guardada. Entra con la nueva."
         # There may be several accounts open, so it has to say which one.
         flash(f"{user['username']}: {reason}")
     return answer
@@ -187,16 +212,23 @@ def aimharder_down(error: Exception) -> tuple[str, int]:
     """Explain that AimHarder is not answering."""
     LOGGER.warning("AimHarder is not answering: %s", type(error).__name__)
     LOGGER.debug(STACK_TRACE, exc_info=error)
-    text = "Las clases que ya habías elegido siguen guardadas."
-    return render_template("error.html", title="AimHarder no responde", text=text), requests.codes.bad_gateway
+    text = "Tus clases siguen guardadas. Vuelve a probar en unos minutos."
+    return render_template(ERROR_PAGE, title="AimHarder no responde", text=text), requests.codes.bad_gateway
 
 
 @site.errorhandler(CSRFError)
 def old_page(error: CSRFError) -> tuple[str, int]:
     """Explain that the form belongs to another session or account."""
     LOGGER.warning("Form rejected: %s", error.description)
-    text = "Has cambiado de cuenta o de sesión desde que la abriste, así que no se ha hecho nada."
-    return render_template("error.html", title="Esta página se ha quedado antigua", text=text), requests.codes.bad_request
+    text = "Has cambiado de cuenta o de sesión desde que abriste esta página, así que no hemos hecho ningún cambio."
+    return render_template(ERROR_PAGE, title="Vuelve a intentarlo", text=text), requests.codes.bad_request
+
+
+@site.errorhandler(requests.codes.bad_request)
+def bad_form(_: Exception) -> tuple[str, int]:
+    """Explain that the data of a form makes no sense, which the buttons of the app never send."""
+    text = "No hemos hecho ningún cambio. Vuelve al horario y prueba otra vez."
+    return render_template(ERROR_PAGE, title="Algo ha fallado", text=text), requests.codes.bad_request
 
 
 @site.get("/entrar")
@@ -218,14 +250,14 @@ def submit_sign_in() -> Response | tuple[str, int]:
     """Check the credentials with AimHarder and create or update the user."""
     # AimHarder has to check the same name that identifies the user here, or one could pass for another.
     username, password = request.form["username"].strip().lower(), request.form["password"]
+    store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
-        AimHarder(username, password)
-    except LoginError as error:
+        AimHarder(username, password, recorder(store, username))
+    except LoginError:
         LOGGER.warning("Sign-in rejected")
         LOGGER.debug(STACK_TRACE, exc_info=True)
-        flash(str(error))
+        flash(WRONG_SIGN_IN)
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.unauthorized
-    store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     user = store.user(username)
     if user and user["blocked"]:
         LOGGER.warning("User %s is blocked and tried to sign in", user["id"])
@@ -273,7 +305,7 @@ def profile() -> str:
 def save_profile() -> Response:
     """Change the user's name in Prímer. AimHarder is not told."""
     current_app.config["STORE"].rename_user(g.user["id"], request.form["name"].strip()[:MAX_NAME_LENGTH])
-    flash("Perfil guardado.")
+    flash("Hemos guardado tu nombre.")
     return redirect(url_for("site.profile"))
 
 
@@ -282,7 +314,7 @@ def delete_account() -> Response:
     """Delete the user's own account, with their stored password and requests."""
     current_app.config["STORE"].delete_user(g.user["id"])
     answer = close_account()
-    flash(f"La cuenta {g.user['username']} y sus datos se han borrado.")
+    flash(f"Hemos borrado la cuenta {g.user['username']} y sus datos.")
     return answer
 
 
@@ -340,14 +372,18 @@ def filter_class_types() -> Response:
 @site.post("/reservas")
 def add_request() -> Response:
     """Ask for a class, taking its name and time from the schedule and not from the form."""
-    day = date.fromisoformat(request.form["day"])
-    class_id = int(request.form["class_id"])
+    try:
+        day, class_id = date.fromisoformat(request.form["day"]), int(request.form["class_id"])
+    except ValueError:
+        LOGGER.warning("User %s asked for a class with impossible data", g.user["id"])
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+        abort(requests.codes.bad_request)
     classes, _ = upcoming_classes(day)
     chosen = next((c for c in classes if c["id"] == class_id), None)
     if chosen:
         current_app.config["STORE"].add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
     else:
-        flash("Esa clase ya no está disponible.")
+        flash("Esa clase ya no está disponible. Elige otra en el horario.")
     return go_back()
 
 
@@ -356,6 +392,13 @@ def remove_request(request_id: int) -> Response:
     """Drop a request that has no place in AimHarder."""
     current_app.config["STORE"].remove_request(g.user["id"], request_id)
     return go_back()
+
+
+@site.post("/avisos")
+def dismiss_failures() -> Response:
+    """Stop telling about the classes that the user has just read, and not about later ones."""
+    current_app.config["STORE"].mark_seen(g.user["id"], request.form.getlist("request_id", type=int))
+    return redirect(url_for(SCHEDULE))
 
 
 @site.get("/reservas/<int:request_id>/cancelar")
@@ -374,10 +417,10 @@ def cancel_place(request_id: int) -> str | Response:
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
         client = open_session(store, g.user["username"], g.user["password"])
-    except LoginError as error:
+    except LoginError:
         LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
         LOGGER.debug(STACK_TRACE, exc_info=True)
-        flash(str(error))
+        flash(CANNOT_SIGN_IN)
         return go_back()
     # The place may have changed since it was read, and AimHarder needs its own number of the booking.
     classes = client.classes(place["starts_at"].date())
@@ -389,14 +432,14 @@ def cancel_place(request_id: int) -> str | Response:
     state = answer.get("cancelState")
     LOGGER.info("Request %s: cancelState %s", request_id, state)
     if state == TOO_LATE:
-        return ask_to_cancel(place, answer.get("limitMssg") or LATE)
+        return ask_to_cancel(place, quote(answer.get("limitMssg")) or LATE[place["status"]])
     if state == CANCELLED:
         store.delete_cancelled(g.user["id"], request_id)
         # The watcher may have read the place just before, so it has to look again.
         watcher.wake.set()
-        flash("Clase cancelada en AimHarder.")
+        flash("Hemos cancelado tu clase en AimHarder.")
     else:
-        flash(answer.get("errorMssg") or "AimHarder no ha dejado cancelar la clase.")
+        flash(quote(answer.get("errorMssg")) or NOT_CANCELLED[place["status"]])
     return go_back()
 
 
@@ -474,6 +517,14 @@ def classes_of(user_id: int, now: datetime) -> list[dict]:
     ]
 
 
+def failures_title(reasons: set[str]) -> str:
+    """Return how the notice of the classes without a place starts, from the reasons of all of them."""
+    if len(reasons) == 1 and reasons <= LOST_TITLES.keys():
+        return LOST_TITLES[min(reasons)]
+    # Some of them had a place, so it would not be true that they could not be booked.
+    return "No tienes plaza en" if reasons & {LOST, LOST_WAITING, CHANGED} else "No hemos podido reservar"
+
+
 def own_place(request_id: int) -> dict | None:
     """Return a class in which the user has a place or is waiting for one, or None if it is not one of those."""
     asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
@@ -482,7 +533,7 @@ def own_place(request_id: int) -> dict | None:
 
 def no_place() -> Response:
     """Explain that there is nothing to cancel."""
-    flash("Ya no tienes plaza en esa clase.")
+    flash("No hay nada que cancelar: ya no tienes plaza en esa clase.")
     return go_back()
 
 
@@ -515,6 +566,15 @@ def upcoming_classes(day: date) -> tuple[list[dict], datetime | None]:
     return [c for c in timed if c["starts_at"] > box_now()], updated_at
 
 
+def run_or_exit(task: Callable[[], None]) -> None:
+    """Run a task that never ends. If it does, close the app, because Docker starts it again and nobody else would."""
+    try:
+        task()
+    except Exception as error:
+        LOGGER.critical("The app has to start again: %s", error, exc_info=True)
+    os._exit(1)
+
+
 def main() -> None:
     """Start the booker and the website."""
     logging.basicConfig(level=os.environ.get("PRIMER_LOG", "INFO"))
@@ -523,8 +583,8 @@ def main() -> None:
     key = os.environ["PRIMER_KEY"]
     store = Store(os.environ.get("PRIMER_DB", "primer.db"), key, os.environ["PRIMER_ADMIN"])
     watcher = Watcher(store)
-    Thread(target=watcher.run, daemon=True).start()
-    Thread(target=Booker(store, watcher.wake).run, daemon=True).start()
+    for task in (watcher.run, Booker(store, watcher.wake).run):
+        Thread(target=run_or_exit, args=(task,), daemon=True).start()
     # The cookie key is derived from the encryption key, so there is only one secret to set up.
     cookie_key = hashlib.sha256(b"cookies" + key.encode()).hexdigest()
     waitress.serve(create_app(store, watcher, cookie_key), port=PORT)

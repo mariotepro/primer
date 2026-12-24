@@ -4,7 +4,7 @@
 {% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>
 <script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
 
-{% set day_labels = {"failed": "Hay algún problema", "pending": "Hay algo programado", "waitlisted": "En lista de espera", "booked": "Todo reservado"} %}
+{% set day_labels = {"failed": "Hay una clase sin reservar por un problema", "pending": "Hay una clase programada", "waitlisted": "En lista de espera", "booked": "Todo reservado"} %}
 
 {% block content %}
 <h1>Horario</h1>
@@ -26,11 +26,11 @@
     {% for type in class_types %}
     <label style="--hue: {{ type | hue }}"><input type="checkbox" name="class_type" value="{{ type }}" {% if type in chosen_types %}checked{% endif %}>{{ type }}</label>
     {% endfor %}
-    <small>Si no marcas ninguna, se ven todas.</small>
+    <small>Si no marcas ninguna, verás todas las clases.</small>
   </form>
 </details>
 {% endif %}
-{% if updated_at %}<p class="muted" data-live>Actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
+{% if updated_at %}<p class="muted" data-live>Horario actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
 <ul class="list" id="classes" data-live>
   {% for item in classes %}
@@ -39,7 +39,7 @@
     <div>
       {{ item.time }}
       <strong>{{ item.className }}</strong>
-      <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} plazas</small>
+      <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} ocupadas</small>
       {% if mine %}{{ outcome(mine) }}{% endif %}
     </div>
     {% if mine %}{{ choices(mine, day) }}{% else %}
@@ -52,7 +52,7 @@
     {% endif %}
   </li>
   {% else %}
-  <li>{% if updated_at %}No quedan clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario tarda unos segundos en cargarse. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a mirar</a>{% endif %}</li>
+  <li>{% if updated_at %}No quedan clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario se está cargando. Tarda unos segundos. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a cargar</a>{% endif %}</li>
   {% endfor %}
 </ul>
 {% endblock %}

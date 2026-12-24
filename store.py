@@ -50,6 +50,16 @@ CREATE TABLE IF NOT EXISTS log (
     class_name TEXT,
     starts_at TEXT
 );
+CREATE TABLE IF NOT EXISTS answers (
+    username TEXT NOT NULL,
+    action TEXT NOT NULL,
+    sent TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    first_at TEXT NOT NULL,
+    last_at TEXT NOT NULL,
+    times INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (username, action, sent, answer)
+);
 """
 
 # Columns added after the first version, for the databases that already exist.
@@ -60,6 +70,7 @@ NEW_COLUMNS = {
     ("users", "penalty_ends"): "ALTER TABLE users ADD COLUMN penalty_ends TEXT",
     ("requests", "retry_at"): "ALTER TABLE requests ADD COLUMN retry_at TEXT",
     ("requests", "imported"): "ALTER TABLE requests ADD COLUMN imported INTEGER NOT NULL DEFAULT 0",
+    ("requests", "unseen"): "ALTER TABLE requests ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -88,6 +99,15 @@ class UserRequest:
     starts_at: datetime
     status: str
     imported: bool
+
+
+def with_dates(row: dict) -> dict:
+    """Return a request with its moments as dates."""
+    return {
+        **row,
+        "starts_at": datetime.fromisoformat(row["starts_at"]),
+        "retry_at": row["retry_at"] and datetime.fromisoformat(row["retry_at"]),
+    }
 
 
 class Store:
@@ -158,13 +178,14 @@ class Store:
             db.execute("UPDATE users SET blocked = ? WHERE id = ? AND username != ?", (blocked, user_id, self.admin))
 
     def delete_user(self, user_id: int) -> None:
-        """Delete a user, their requests and their part of the log. The admin cannot be deleted."""
+        """Delete a user, their requests, their part of the log and the answers they got. The admin cannot be deleted."""
         with self._transaction() as db:
             deleted = db.execute(
                 "DELETE FROM users WHERE id = ? AND username != ? RETURNING username", (user_id, self.admin)
             ).fetchone()
             if deleted:
                 db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
+                db.execute("DELETE FROM answers WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
@@ -185,7 +206,7 @@ class Store:
         with self._transaction() as db:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0",
+                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0, unseen = 0",
                 (user_id, class_id, class_name, starts_at.isoformat()),
             )
 
@@ -196,7 +217,7 @@ class Store:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at, status, imported) "
                 "SELECT id, ?, ?, ?, ?, 1 FROM users WHERE username = ? "
-                "ON CONFLICT DO UPDATE SET status = excluded.status, detail = '', retry_at = NULL "
+                "ON CONFLICT DO UPDATE SET status = excluded.status, detail = '', retry_at = NULL, unseen = 0 "
                 "WHERE status != excluded.status",
                 (class_id, class_name, starts_at.isoformat(), status, username),
             )
@@ -214,14 +235,24 @@ class Store:
                 "WHERE user_id = ? AND starts_at >= ? ORDER BY starts_at",
                 (user_id, since.isoformat()),
             ).fetchall()
-        return [
-            {
-                **row,
-                "starts_at": datetime.fromisoformat(row["starts_at"]),
-                "retry_at": row["retry_at"] and datetime.fromisoformat(row["retry_at"]),
-            }
-            for row in rows
-        ]
+        return [with_dates(dict(row)) for row in rows]
+
+    def unseen_failures(self, user_id: int) -> list[dict]:
+        """Return the classes that the user has not got and does not know about yet, even if they have started."""
+        with self._transaction() as db:
+            rows = db.execute(
+                "SELECT id, class_name, starts_at, detail, retry_at FROM requests "
+                "WHERE user_id = ? AND unseen ORDER BY starts_at",
+                (user_id,),
+            ).fetchall()
+        return [with_dates(dict(row)) for row in rows]
+
+    def mark_seen(self, user_id: int, request_ids: list[int]) -> None:
+        """Record that the user has read why they did not get these classes."""
+        with self._transaction() as db:
+            db.executemany(
+                "UPDATE requests SET unseen = 0 WHERE id = ? AND user_id = ?", [(id_, user_id) for id_ in request_ids]
+            )
 
     def remove_request(self, user_id: int, request_id: int) -> None:
         """Delete a request, only if it belongs to the user and has no place in AimHarder."""
@@ -272,8 +303,8 @@ class Store:
         """Update a request, unless its status has changed since it was read."""
         with self._transaction() as db:
             db.execute(
-                "UPDATE requests SET status = ?, detail = ? WHERE id = ? AND status = ?",
-                (status, detail, request.id, request.status),
+                "UPDATE requests SET status = ?, detail = ?, unseen = ? WHERE id = ? AND status = ?",
+                (status, detail, status == FAILED, request.id, request.status),
             )
 
     def penalize(self, request: Request, detected_at: datetime, detail: str) -> bool:
@@ -287,9 +318,10 @@ class Store:
                 ((detected_at + PENALTY_LASTS).isoformat(), request.username, detected_at.isoformat()),
             )
             postponed = db.execute(
-                "UPDATE requests SET detail = ?, retry_at = u.penalty_ends FROM users u "
-                "WHERE requests.id = ? AND u.id = requests.user_id AND requests.starts_at > u.penalty_ends",
-                (detail, request.id),
+                "UPDATE requests SET detail = ?, retry_at = u.penalty_ends, unseen = 1 FROM users u "
+                "WHERE requests.id = ? AND requests.class_id = ? AND requests.starts_at = ? AND u.username = ? "
+                "AND u.id = requests.user_id AND requests.starts_at > u.penalty_ends",
+                (detail, request.id, request.class_id, request.starts_at.isoformat(), request.username),
             )
         return postponed.rowcount == 1
 
@@ -302,10 +334,26 @@ class Store:
                 (username,),
             )
 
-    def finish(self, request_id: int, status: str, detail: str = "") -> None:
-        """Record the result of a request."""
+    def finish(self, request: Request, status: str, detail: str) -> None:
+        """Record the result of a request, unless it was removed meanwhile.
+
+        The id is not enough: SQLite reuses those of deleted requests, so it could now belong to another class.
+        """
         with self._transaction() as db:
-            db.execute("UPDATE requests SET status = ?, detail = ? WHERE id = ?", (status, detail, request_id))
+            db.execute(
+                "UPDATE requests SET status = ?, detail = ?, unseen = ? "
+                "WHERE id = ? AND class_id = ? AND starts_at = ? "
+                "AND user_id = (SELECT id FROM users WHERE username = ?)",
+                (
+                    status,
+                    detail,
+                    status == FAILED,
+                    request.id,
+                    request.class_id,
+                    request.starts_at.isoformat(),
+                    request.username,
+                ),
+            )
 
     def log_booking(self, happened_at: datetime, request: Request, status: str, detail: str) -> None:
         """Record an attempt to book a class. It is still pending if it will be repeated."""
@@ -323,6 +371,17 @@ class Store:
                 "INSERT INTO log (happened_at, username, status, detail, class_name, starts_at) "
                 "SELECT ?, username, ?, ?, ?, ? FROM users WHERE username = ?",
                 (happened_at.isoformat(), *values, username),
+            )
+
+    def save_answer(self, username: str, answered_at: datetime, action: str, sent: str, answer: str) -> None:
+        """Keep what AimHarder answers to a user. The same answer again is only counted, as there may be thousands."""
+        moment = answered_at.isoformat()
+        with self._transaction() as db:
+            db.execute(
+                "INSERT INTO answers (username, action, sent, answer, first_at, last_at) "
+                "SELECT username, ?, ?, ?, ?, ? FROM users WHERE username = ? "
+                "ON CONFLICT DO UPDATE SET last_at = excluded.last_at, times = times + 1",
+                (action, sent, answer, moment, moment, username),
             )
 
     def log(self, bookings: bool) -> list[dict]:
