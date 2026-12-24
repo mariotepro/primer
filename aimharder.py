@@ -95,13 +95,15 @@ class AimHarder:
     def _recording(self, action: str, sent: str = "", only_errors: bool = False) -> Iterator[None]:
         """Record the answer to a call, to study later how AimHarder behaves."""
         self.answer = NO_ANSWER
+        failure = ""
         try:
             yield
         except Exception as error:
-            self.record(action, sent, f"{type(error).__name__}: {self.answer}")
+            failure = f"{type(error).__name__}: "
             raise
-        if not only_errors:
-            self.record(action, sent, self.answer)
+        finally:
+            if failure or not only_errors:
+                self.record(action, sent, failure + self.answer)
 
     def _request_token(self, username: str, password: str, fingerprint: str) -> str:
         """Exchange the credentials for the token that opens the session."""
