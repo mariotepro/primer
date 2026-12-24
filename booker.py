@@ -13,7 +13,7 @@ import requests
 from cryptography.fernet import InvalidToken
 
 import aimharder
-from aimharder import AimHarder, LoginError, Recorder, SessionExpired, explain
+from aimharder import AimHarder, LoginError, Recorder, SessionExpired, explain, quote
 from store import BOOKED, FAILED, PENDING, WAITLISTED, Request, Store
 
 BOX_TIMEZONE = ZoneInfo("Europe/Madrid")
@@ -34,19 +34,22 @@ MAX_PARALLEL_CLASSES = 8
 
 RESULTS = {aimharder.BOOKED: BOOKED, aimharder.WAITLISTED: WAITLISTED}
 REASONS = {
-    aimharder.FULL: "La clase y su lista de espera están llenas",
-    -2: "Tu tarifa no incluye esta clase",
-    -5: "Tienes un pago pendiente",
-    -7: "Ya es tarde para reservar esta clase",
-    -8: "Has llegado al máximo de reservas de esta clase en un día",
-    -9: "Has llegado al límite de clases de tu tarifa",
+    aimharder.FULL: "La clase está llena y su lista de espera también. Elige otra clase",
+    -2: "Tu tarifa no incluye esta clase. Elige otra o pregunta en el box",
+    -5: "Tienes un pago pendiente en el box. Cuando lo resuelvas, pulsa «Reintentar»",
+    -7: "El plazo para reservar esta clase ya ha terminado",
+    -8: "Ya tienes el máximo de reservas de esta clase para ese día",
+    -9: "Ya has usado todas las clases de tu tarifa. Si crees que es un error, pregunta en el box",
 }
 
 # AimHarder has no code of its own for penalties, so they are told by the text.
 PENALTY = "penalización"
 # What the users read, as the text of AimHarder is hard to understand.
-PENALIZED = "Tienes una penalización en AimHarder"
-SIGN_IN_REJECTED = "AimHarder no ha aceptado tu contraseña. Cierra la sesión y vuelve a entrar"
+PENALIZED = "AimHarder no te deja reservar porque tienes una penalización"
+SIGN_IN_REJECTED = (
+    "AimHarder no ha aceptado tu contraseña. Cierra la sesión, entra con la correcta y pulsa «Reintentar»"
+)
+STARTED = "Lo hemos intentado hasta que ha empezado la clase, pero no hemos conseguido plaza"
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -148,7 +151,7 @@ class Booker:
             opens_in = (opens - box_now()).total_seconds()
             if box_now() >= starts_at:
                 for request in waiting:
-                    self._finish(request, FAILED, "No se ha podido reservar antes de que empezara la clase")
+                    self._finish(request, FAILED, STARTED)
             elif opens_in > 0:
                 self._prepare(progress.ready(waiting), progress)
                 time.sleep(min(POLL_SECONDS, opens_in))
@@ -226,12 +229,12 @@ class Booker:
             if code == aimharder.BOOKED:
                 self.store.end_penalty(request.username)
         else:
-            reason = REASONS.get(code) or answer.get("errorMssg")
+            message = answer.get("errorMssg")
+            reason = REASONS.get(code) or quote(message)
             if not reason:
                 # It may be a passing failure, so the class is not given up.
                 raise ConnectionError(f"Respuesta desconocida: {code}")
-            technical = f"{answer.get('errorMssg') or reason} (bookState {code})"
-            self._reject(request, reason.replace("<br>", " "), technical)
+            self._reject(request, reason, f"{message or reason} (bookState {code})")
         return True
 
     def _reject(self, request: Request, reason: str, technical: str) -> None:
@@ -241,7 +244,7 @@ class Booker:
         elif self.store.penalize(request, box_now(), PENALIZED):
             self.store.log_booking(box_now(), request, PENDING, technical)
         else:
-            self._finish(request, FAILED, f"{PENALIZED} que acaba después de la clase", technical)
+            self._finish(request, FAILED, f"{PENALIZED}, y no acaba antes de esta clase", technical)
 
     def _reject_sign_in(self, request: Request, progress: Round, error: LoginError) -> None:
         """Record that a user could not sign in, and give up when it has happened several times."""

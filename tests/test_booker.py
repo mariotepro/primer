@@ -284,8 +284,8 @@ def test_changed_encryption_key_fails(store, box):
 @pytest.mark.parametrize(
     ("answer", "detail"),
     [
-        ({"bookState": FULL}, "La clase y su lista de espera están llenas"),
-        ({"bookState": -12, "errorMssg": "No se puede.<br>Espera"}, "No se puede. Espera"),
+        ({"bookState": FULL}, "La clase está llena y su lista de espera también. Elige otra clase"),
+        ({"bookState": -12, "errorMssg": "No se puede.<br>Espera"}, "AimHarder dice: «No se puede. Espera»"),
     ],
 )
 def test_rejected_booking_keeps_the_reason(store, box, answer, detail):
@@ -379,8 +379,8 @@ def test_a_place_got_before_restarting_is_not_booked_again(store, box):
     [
         (
             {"bookState": FULL},
-            "La clase y su lista de espera están llenas",
-            "La clase y su lista de espera están llenas (bookState -1)",
+            "La clase está llena y su lista de espera también. Elige otra clase",
+            "La clase está llena y su lista de espera también. Elige otra clase (bookState -1)",
         ),
         ({"bookState": -12, "errorMssg": "Penalización"}, PENALIZED, "Penalización (bookState -12)"),
     ],
@@ -493,7 +493,7 @@ def test_a_penalty_that_ends_after_the_class_starts_is_a_rejection(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    detail = f"{PENALIZED} que acaba después de la clase"
+    detail = f"{PENALIZED}, y no acaba antes de esta clase"
     assert results(store) == {"ana": ("failed", detail)}
 
 
@@ -506,7 +506,9 @@ def test_gives_up_when_the_class_starts(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert results(store) == {"ana": ("failed", "No se ha podido reservar antes de que empezara la clase")}
+    assert results(store) == {
+        "ana": ("failed", "Lo hemos intentado hasta que ha empezado la clase, pero no hemos conseguido plaza")
+    }
 
 
 def test_run_keeps_going_after_unexpected_errors(store, box):

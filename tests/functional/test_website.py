@@ -32,7 +32,7 @@ def test_signing_in_with_wrong_data(world, username, password):
 
     # Asserts
     assert page.status_code == 401
-    assert "Usuario o contraseña incorrectos" in page.text
+    assert "El correo o la contraseña no son correctos" in page.text
 
 
 @FAULTS
@@ -58,7 +58,7 @@ def test_an_old_password_asks_to_sign_in_again(world):
 
     # Invoke method
     luis.sign_in(LUIS)
-    wait_until(lambda: "Tu contraseña guardada ya no sirve" in ana.get("/").text, "ana has to sign in again")
+    wait_until(lambda: "AimHarder ya no acepta tu contraseña guardada" in ana.get("/").text, "ana has to sign in again")
     ana.sign_in(ANA, "nueva")
 
     # Asserts
@@ -83,7 +83,7 @@ def test_several_accounts_in_the_same_browser(world):
 
     # Asserts
     assert (as_luis, as_ana) == ([], ["pending"])
-    assert "Esta página se ha quedado antigua" in old_page.text
+    assert "Vuelve a intentarlo" in old_page.text
     assert foreign.status_code == 403
     assert LUIS in browser.get("/perfil").text
 
@@ -157,7 +157,7 @@ def test_asking_for_a_class_that_does_not_exist(world, day, class_id, status):
 
     # Asserts
     assert page.status_code == status
-    assert ("Esa clase ya no está disponible" if status == 200 else "No se ha entendido la petición") in page.text
+    assert ("Esa clase ya no está disponible" if status == 200 else "Algo ha fallado") in page.text
     assert ana.statuses() == []
 
 
@@ -176,11 +176,11 @@ def test_asking_twice_keeps_one_request(world):
 @pytest.mark.parametrize(
     ("answers", "accepts", "left", "text"),
     [
-        ([], False, [], "Clase cancelada en AimHarder"),
-        ([{"cancelState": 2, "limitMssg": "Fuera de plazo"}], False, ["booked"], "Fuera de plazo"),
-        ([{"cancelState": 2}], True, [], "Clase cancelada en AimHarder"),
-        ([{"cancelState": 3, "errorMssg": "No se puede"}], False, ["booked"], "No se puede"),
-        ([{}], False, ["booked"], "AimHarder no ha dejado cancelar la clase"),
+        ([], False, [], "Hemos cancelado tu clase en AimHarder"),
+        ([{"cancelState": 2, "limitMssg": "Fuera de plazo"}], False, ["booked"], "AimHarder dice: «Fuera de plazo»"),
+        ([{"cancelState": 2}], True, [], "Hemos cancelado tu clase en AimHarder"),
+        ([{"cancelState": 3, "errorMssg": "No se puede"}], False, ["booked"], "AimHarder dice: «No se puede»"),
+        ([{}], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
         ([CUT_BEFORE], False, ["booked"], "AimHarder no responde"),
         ([DOWN], False, ["booked"], "AimHarder no responde"),
         ([[]], False, ["booked"], "AimHarder no responde"),
@@ -220,7 +220,7 @@ def test_cancelling_a_place_that_is_already_lost(world):
     page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
 
     # Asserts
-    assert "Ya no tienes plaza en esa clase" in page.text
+    assert "ya no tienes plaza en esa clase" in page.text
     assert world.box.count(ANA, "cancel") == 0
 
 
@@ -241,7 +241,7 @@ def test_a_place_that_changes_in_aimharder_is_told_once(world, change):
     ana.post("/avisos", request_id=number)
 
     # Asserts
-    assert ("Ya no tienes plaza en AimHarder" if change == "lost" else "se ha anulado o ha cambiado de hora") in told
+    assert ("Has perdido tu plaza en esta clase" if change == "lost" else "El box ha anulado la clase") in told
     assert ana.failures() == ""
 
 
@@ -282,7 +282,7 @@ def test_deleting_the_account_while_it_is_booking(world):
     admin.sign_in(ADMIN)
 
     # Asserts
-    assert "se han borrado" in page.text
+    assert "Hemos borrado la cuenta" in page.text
     assert ana.get("/").url.endswith("/entrar")
     assert ANA not in admin.get("/admin/").text + admin.get("/admin/registro").text
 
@@ -350,7 +350,7 @@ def test_the_admin_reads_the_technical_reason_and_the_user_a_simple_one(world):
     told = wait_until(ana.failures, "it is told")
 
     # Asserts
-    assert "Tienes una penalización en AimHarder" in told
+    assert "AimHarder no te deja reservar porque tienes una penalización" in told
     assert "reservas (bookState" not in told
     assert "Penalización en curso. Más de 0 reservas (bookState -12)" in admin.get("/admin/registro").text
 
@@ -366,7 +366,7 @@ def test_the_app_starts_again_with_everything_it_had(world):
 
     # Asserts
     assert ana.statuses() == ["pending", "pending"]
-    assert "Actualizado el" in ana.get("/").text
+    assert "Horario actualizado el" in ana.get("/").text
 
 
 def test_a_rejected_password_does_not_stop_the_others(world):

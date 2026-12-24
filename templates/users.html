@@ -10,14 +10,14 @@
   <p class="muted">
     {% if person.name %}{{ person.username }} · {% endif %}
     {{ "Administrador" if person.username == admin else "Usuario" }} ·
-    {% if person.last_seen %}Última visita el {{ person.last_seen.strftime("%d/%m/%Y a las %H:%M") }}{% else %}Sin visitas registradas{% endif %}
+    {% if person.last_seen %}Última visita el {{ person.last_seen.strftime("%d/%m/%Y a las %H:%M") }}{% else %}Todavía no ha entrado{% endif %}
   </p>
-  {% if person.blocked %}<p class="status failed">Bloqueado: no puede entrar y sus clases no se reservan</p>
-  {% elif person.id in rejected %}<p class="status waitlisted">Su contraseña de AimHarder ya no sirve: tiene que volver a entrar</p>{% endif %}
+  {% if person.blocked %}<p class="status failed">Bloqueado: no puede entrar y Prímer no reserva sus clases</p>
+  {% elif person.id in rejected %}<p class="status waitlisted">AimHarder no acepta su contraseña: tiene que volver a entrar</p>{% endif %}
 
   {% if person.asked %}
   <ul class="list">{% for item in person.asked %}<li class="colored" style="--hue: {{ item.class_name | hue }}">{{ description(item) }}</li>{% endfor %}</ul>
-  {% else %}<p>No tiene clases pedidas.</p>{% endif %}
+  {% else %}<p>No ha pedido ninguna clase.</p>{% endif %}
 
   {% if person.username != admin %}
   <div class="actions">
@@ -30,8 +30,8 @@
       <summary aria-label="Borrar a {{ person.username }}">Borrar</summary>
       <form method="post" action="{{ url_for('site.panel.delete_user', user_id=person.id) }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <p>Se borran su contraseña y sus peticiones. Las plazas que ya tiene en AimHarder no se cancelan, y puede volver a registrarse.</p>
-        <button class="danger">Borrar definitivamente</button>
+        <p>Se borrarán sus datos y las clases que ha pedido. Las plazas que ya tiene en AimHarder no se cancelan. Podrá volver a entrar cuando quiera.</p>
+        <button class="danger">Borrar para siempre</button>
       </form>
     </details>
   </div>

@@ -14,8 +14,8 @@ from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
 from conftest import ADMIN, BOOKING_ID, box_class, set_status
 from store import PENALTY_LASTS
-from watcher import DAYS_AHEAD, Watcher
-from web import LATE, VERSION, create_app, day_statuses, hue, run_or_exit
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher
+from web import LATE, VERSION, create_app, day_statuses, failures_title, hue, run_or_exit
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -34,7 +34,7 @@ PANEL = "/admin/"
 LOG = "/admin/registro"
 INFO = "/info"
 PROFILE = "/perfil"
-BLOCKED = "Tu cuenta está bloqueada"
+BLOCKED = "Tu cuenta está bloqueada y no puedes entrar"
 
 
 @pytest.fixture
@@ -139,7 +139,7 @@ def test_wrong_password_does_not_create_the_user(app, store, aimharder):
 
     # Asserts
     assert answer.status_code == 401
-    assert "Usuario o contraseña incorrectos" in answer.text
+    assert "El correo o la contraseña no son correctos" in answer.text
     assert store.user(ANA) is None
 
 
@@ -162,7 +162,7 @@ def test_forms_without_token_are_rejected(app, store):
 
     # Asserts
     assert answer.status_code == 400
-    assert "Esta página se ha quedado antigua" in answer.text
+    assert "Vuelve a intentarlo" in answer.text
     assert store.user_requests(1, since=NOW) == []
 
 
@@ -204,7 +204,7 @@ def test_opens_a_second_account_and_changes_between_them(app, store):
     assert f"Cerrar sesión de {LUIS}" in page_of_luis.text
     assert "Cerrar sesión de Ana López" in page_of_ana.text
     # Each one only has their own classes.
-    assert "No tienes ninguna clase" in page_of_ana.text
+    assert "Todavía no tienes clases" in page_of_ana.text
     assert len(store.user_requests(2, since=NOW)) == 1
 
 
@@ -303,7 +303,7 @@ def test_asks_for_a_class(app, store):
     # Asserts
     [request] = store.user_requests(1, since=NOW)
     assert (request["class_name"], request["starts_at"]) == ("WOD", STARTS)
-    assert "Se reserva el viernes 08/01 a las 19:00" in page.text
+    assert "Prímer la reservará el viernes 08/01 a las 19:00" in page.text
 
 
 @pytest.mark.parametrize(("class_id", "day"), [(OPEN_ID, "2027-01-04"), (CANCELLED_ID, MONDAY), (99, MONDAY)])
@@ -331,7 +331,7 @@ def test_impossible_data_is_explained(app, store, data):
 
     # Asserts
     assert page.status_code == 400
-    assert "No se ha entendido la petición" in page.text
+    assert "Algo ha fallado" in page.text
     assert store.user_requests(1, since=NOW) == []
 
 
@@ -340,7 +340,7 @@ def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
     client = browser(app)
     ask(client)
     [request] = store.pending(until=STARTS, now=NOW)
-    store.finish(request, "failed", "La clase y su lista de espera están llenas")
+    store.finish(request, "failed", "La clase está llena y su lista de espera también. Elige otra clase")
 
     # Invoke method
     before = [client.get(path).text for path in (HOME, PROFILE)]
@@ -349,10 +349,26 @@ def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
 
     # Asserts
     assert all(
-        "No tienes plaza en esta clase" in page and "La clase y su lista de espera están llenas." in page
+        "No hemos podido reservar esta clase" in page
+        and "La clase está llena y su lista de espera también. Elige otra clase." in page
         for page in before
     )
-    assert "No tienes plaza" not in after
+    assert "No hemos podido" not in after
+
+
+@pytest.mark.parametrize(
+    ("reasons", "title"),
+    [
+        ({"Otro motivo"}, "No hemos podido reservar"),
+        ({LOST}, "Has perdido tu plaza en"),
+        ({LOST_WAITING}, "Has perdido tu sitio en la lista de espera de"),
+        ({CHANGED}, "No tienes plaza en"),
+        ({LOST, "Otro motivo"}, "No tienes plaza en"),
+    ],
+)
+def test_the_notice_says_whether_there_was_a_place(reasons, title):
+    # Asserts
+    assert failures_title(reasons) == title
 
 
 def test_users_only_see_and_remove_their_own_requests(app, store):
@@ -368,7 +384,7 @@ def test_users_only_see_and_remove_their_own_requests(app, store):
     left_after_ana = store.user_requests(1, since=NOW)
 
     # Asserts
-    assert "No tienes ninguna clase" in page.text
+    assert "Todavía no tienes clases" in page.text
     assert len(left_after_luis) == 1
     assert left_after_ana == []
 
@@ -427,7 +443,7 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Data
     client = browser(app)
     ask(client)
-    set_status(store, 1, "failed", "La clase y su lista de espera están llenas")
+    set_status(store, 1, "failed", "La clase está llena y su lista de espera también. Elige otra clase")
 
     # Invoke method
     schedule = client.get(HOME, query_string={"dia": MONDAY})
@@ -435,8 +451,8 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     answer = client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID})
 
     # Asserts
-    assert "La clase y su lista de espera están llenas" in schedule.text
-    assert "La clase y su lista de espera están llenas" in page.text
+    assert "La clase está llena y su lista de espera también. Elige otra clase" in schedule.text
+    assert "La clase está llena y su lista de espera también. Elige otra clase" in page.text
     assert answer.location == MY_CLASSES
     assert f'name="day" value="{MONDAY}"' in page.text
     assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in page.text
@@ -462,9 +478,9 @@ def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_remo
 
     # Asserts
     assert "Penalización en curso" in page.text
-    assert "Se vuelve a intentar el domingo 10/01 a las 19:00" in page.text
+    assert "Prímer volverá a intentarlo el domingo 10/01 a las 19:00" in page.text
     assert page.text.index("Reintentar WOD") < page.text.index("Quitar WOD")
-    assert "Se vuelve a intentar" not in after_penalty.text
+    assert "volverá a intentarlo" not in after_penalty.text
     assert "Reintentar WOD" not in after_penalty.text
     assert store.user_requests(1, since=NOW) == []
 
@@ -508,7 +524,9 @@ def test_cancels_a_place_after_confirming(app, store, watcher, box, query, back)
     assert watcher.wake.is_set()
 
 
-@pytest.mark.parametrize(("message", "shown"), [("Límite del mes", "Límite del mes"), (None, LATE)])
+@pytest.mark.parametrize(
+    ("message", "shown"), [("Límite del mes", "AimHarder dice: «Límite del mes»"), (None, LATE["booked"])]
+)
 def test_a_late_cancellation_is_only_made_if_the_loss_is_accepted(app, store, box, message, shown):
     # Data
     client = booked(app, store)
@@ -532,8 +550,8 @@ def test_a_late_cancellation_is_only_made_if_the_loss_is_accepted(app, store, bo
 @pytest.mark.parametrize(
     ("answer", "shown"),
     [
-        ({"cancelState": 3, "errorMssg": "No se puede"}, "No se puede"),
-        ({}, "AimHarder no ha dejado cancelar la clase"),
+        ({"cancelState": 3, "errorMssg": "No se puede"}, "AimHarder dice: «No se puede»"),
+        ({}, "AimHarder no ha cancelado la clase, así que sigues teniendo tu plaza"),
     ],
 )
 def test_a_rejected_cancellation_keeps_the_place(app, store, box, answer, shown):
@@ -553,7 +571,10 @@ def test_a_rejected_cancellation_keeps_the_place(app, store, box, answer, shown)
 
 @pytest.mark.parametrize(
     ("error", "shown"),
-    [(LoginError("Contraseña incorrecta"), "Contraseña incorrecta"), (SessionExpired(), "AimHarder no responde")],
+    [
+        (LoginError("Contraseña incorrecta"), "No podemos usar tu contraseña guardada"),
+        (SessionExpired(), "AimHarder no responde"),
+    ],
 )
 def test_nothing_is_cancelled_without_a_session_in_aimharder(app, store, box, error, shown):
     # Data
@@ -582,7 +603,7 @@ def test_a_place_already_lost_in_aimharder_is_not_cancelled(app, store, watcher,
     page = client.post(CANCEL, follow_redirects=True)
 
     # Asserts
-    assert "Ya no tienes plaza en esa clase" in page.text
+    assert "ya no tienes plaza en esa clase" in page.text
     box.return_value.cancel.assert_not_called()
     assert watcher.wake.is_set()
 
@@ -611,7 +632,7 @@ def test_pages_are_served_without_asking_aimharder(app, aimharder):
     page = client.get(HOME)
 
     # Asserts
-    assert "Actualizado el 04/01 a las 12:00" in page.text
+    assert "Horario actualizado el 04/01 a las 12:00" in page.text
     aimharder.return_value.classes.assert_not_called()
 
 
@@ -661,7 +682,7 @@ def test_explains_that_there_is_no_schedule_yet(app, store):
     page = browser(app).get(HOME)
 
     # Asserts
-    assert "El horario tarda unos segundos en cargarse" in page.text
+    assert "El horario se está cargando" in page.text
 
 
 def test_rejected_stored_password_asks_to_sign_in_again(app, watcher):
@@ -674,7 +695,7 @@ def test_rejected_stored_password_asks_to_sign_in_again(app, watcher):
     browser(app)
 
     # Asserts
-    assert "Tu contraseña guardada ya no sirve" in page.text
+    assert "AimHarder ya no acepta tu contraseña guardada" in page.text
     assert watcher.rejected == set()
 
 
@@ -773,8 +794,8 @@ def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
     assert ANA in page.text
     assert "lunes 11/01 · 19:00" in page.text
     assert "Última visita el 04/01/2027 a las 12:00" in page.text
-    assert "Sin visitas registradas" in page.text
-    assert "Su contraseña de AimHarder ya no sirve" in page.text
+    assert "Todavía no ha entrado" in page.text
+    assert "AimHarder no acepta su contraseña" in page.text
     assert "buena" not in page.text
     assert "/admin/usuarios/3/borrar" not in page.text
 
@@ -788,7 +809,12 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
     # Invoke method
     empty = admin.get(LOG)
     store.log_booking(NOW, pending, "pending", "Todavía no estaba abierta")
-    store.log_booking(NOW + timedelta(seconds=2), pending, "failed", "La clase y su lista de espera están llenas")
+    store.log_booking(
+        NOW + timedelta(seconds=2),
+        pending,
+        "failed",
+        "La clase está llena y su lista de espera también. Elige otra clase",
+    )
     store.log_download(NOW, ANA, "downloaded", "")
     store.log_download(NOW, ANA, "failed", "AimHarder no ha respondido bien (503)")
     page = admin.get(LOG)
@@ -803,7 +829,7 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
         "Se vuelve a intentar",
         "Todavía no estaba abierta",
         "No reservada",
-        "La clase y su lista de espera están llenas",
+        "La clase está llena y su lista de espera también. Elige otra clase",
     ):
         assert text in page.text
     for text in ("Descargado", "Fallida", "AimHarder no ha respondido bien (503)"):
@@ -868,7 +894,7 @@ def test_users_can_delete_their_account(app, store):
 
     # Asserts
     assert "Borrar mi cuenta y mis datos" in profile.text
-    assert f"La cuenta {ANA} y sus datos se han borrado" in page.text
+    assert f"Hemos borrado la cuenta {ANA} y sus datos" in page.text
     assert store.user(ANA) is None
     assert store.user_requests(1, since=NOW) == []
 
@@ -924,7 +950,7 @@ def test_users_can_change_their_name(app, store, typed, shown):
     panel = browser(app, ADMIN).get(PANEL)
 
     # Asserts
-    assert "Perfil guardado" in page.text
+    assert "Hemos guardado tu nombre" in page.text
     assert f"<strong>{shown}</strong>" in page.text
     assert f"<h2>{store.user(ANA)['name'] or ANA}</h2>" in panel.text
 

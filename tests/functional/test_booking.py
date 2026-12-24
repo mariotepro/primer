@@ -27,14 +27,14 @@ PENALTY = {"bookState": -12, "errorMssg": "Penalización en curso"}
 ANSWERS = {
     "booked": (None, "booked", ""),
     "waiting list": ({"bookState": WAITLISTED}, "waitlisted", ""),
-    "full": ({"bookState": -1}, "failed", "La clase y su lista de espera están llenas"),
+    "full": ({"bookState": -1}, "failed", "La clase está llena y su lista de espera también. Elige otra clase"),
     "plan": ({"bookState": -2}, "failed", "Tu tarifa no incluye esta clase"),
     "payment": ({"bookState": -5}, "failed", "Tienes un pago pendiente"),
-    "too late": ({"bookState": -7}, "failed", "Ya es tarde para reservar esta clase"),
-    "daily limit": ({"bookState": -8}, "failed", "Has llegado al máximo de reservas"),
-    "plan limit": ({"bookState": -9}, "failed", "Has llegado al límite de clases de tu tarifa"),
-    "other reason": ({"bookState": -12, "errorMssg": "Motivo<br>raro"}, "failed", "Motivo raro"),
-    "penalty": (PENALTY, "pending", "Tienes una penalización en AimHarder"),
+    "too late": ({"bookState": -7}, "failed", "El plazo para reservar esta clase ya ha terminado"),
+    "daily limit": ({"bookState": -8}, "failed", "Ya tienes el máximo de reservas"),
+    "plan limit": ({"bookState": -9}, "failed", "Ya has usado todas las clases de tu tarifa"),
+    "other reason": ({"bookState": -12, "errorMssg": "Motivo<br>raro"}, "failed", "AimHarder dice: «Motivo raro»"),
+    "penalty": (PENALTY, "pending", "AimHarder no te deja reservar porque tienes una penalización"),
 }
 # After these, the class is still wanted.
 PASSING_FAULTS = {
@@ -267,7 +267,7 @@ def test_a_class_that_never_opens_fails_when_it_starts(world):
     wait_until(ana.failures, "it is told")
 
     # Asserts
-    assert "No se ha podido reservar antes de que empezara la clase" in ana.failures()
+    assert "Lo hemos intentado hasta que ha empezado la clase" in ana.failures()
 
 
 @pytest.mark.parametrize("action", ["wait", "remove", "retry"])
@@ -275,7 +275,7 @@ def test_what_can_be_done_with_a_penalty(world, action):
     # Data
     world.box.faults[ANA, "book"] = [PENALTY]
     [ana] = world.open_with(ANA)
-    wait_until(lambda: "Se vuelve a intentar el miércoles 06/01" in ana.classes()[0][1], "it is postponed")
+    wait_until(lambda: "Prímer volverá a intentarlo el miércoles 06/01" in ana.classes()[0][1], "it is postponed")
     before = world.box.count(ANA, "book")
 
     # Invoke method
@@ -302,7 +302,7 @@ def test_a_penalty_that_ends_after_the_class_is_told(world):
     ana.ask()
 
     # Asserts
-    assert "penalización en AimHarder que acaba después de la clase" in ana.wait_for("failed")
+    assert "penalización, y no acaba antes de esta clase" in ana.wait_for("failed")
 
 
 def test_removing_a_class_while_it_is_being_booked_does_not_touch_the_next_one(world):

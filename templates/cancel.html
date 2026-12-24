@@ -6,7 +6,7 @@
   <h1>¿Cancelar esta clase?</h1>
   <ul class="list"><li class="colored" style="--hue: {{ item.class_name | hue }}">{{ description(item) }}</li></ul>
   {% if warning %}<p class="notice" role="alert">{{ warning }}</p>
-  {% else %}<p>Se cancela en AimHarder y otra persona puede quedarse con tu sitio.</p>{% endif %}
+  {% else %}<p>{% if item.status == "waitlisted" %}Perderás tu sitio en la lista de espera de AimHarder y otra persona podrá ocuparlo.{% else %}Perderás tu plaza en AimHarder y otra persona podrá ocuparla.{% endif %}</p>{% endif %}
   <form class="actions" method="post" action="{{ url_for('site.cancel_place', request_id=item.id, dia=request.args.dia) }}">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button class="cancel" {% if warning %}name="accept_loss" value="1"{% endif %}>{{ "Cancelar de todas formas" if warning else "Sí, cancelar" }}</button>

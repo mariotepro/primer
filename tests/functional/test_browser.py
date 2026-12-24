@@ -22,7 +22,7 @@ def page(world):
         errors = []
         new_page.on("pageerror", errors.append)
         new_page.goto("/entrar")
-        new_page.get_by_label("Usuario de AimHarder").fill(ANA)
+        new_page.get_by_label("Correo de AimHarder").fill(ANA)
         new_page.get_by_label("Contraseña de AimHarder").fill(PASSWORD)
         new_page.get_by_role("button", name="Entrar").click()
         new_page.goto(THURSDAY)
@@ -78,7 +78,7 @@ def test_without_connection_it_says_so_and_nothing_is_lost(world, page):
     # Invoke method
     page.context.set_offline(True)
     button.click()
-    expect(page.locator(".toast")).to_contain_text("No se ha podido conectar")
+    expect(page.locator(".toast")).to_contain_text("No hay conexión con Prímer")
     page.context.set_offline(False)
 
     # Asserts
@@ -128,11 +128,11 @@ def test_a_failure_is_shown_over_the_page_until_it_is_understood(world, page):
     ask(page)
     world.go_to(OPENS)
     expect(wod(page)).to_contain_text("No reservada", timeout=10_000)
-    window = page.get_by_role("dialog", name="No tienes plaza en esta clase")
+    window = page.get_by_role("dialog", name="No hemos podido reservar esta clase")
 
     # Invoke method
     page.goto("/")
-    expect(window).to_contain_text("La clase y su lista de espera están llenas.")
+    expect(window).to_contain_text("La clase está llena y su lista de espera también. Elige otra clase.")
     is_modal = page.evaluate("document.querySelector('#failures').matches(':modal')")
     if folder := os.environ.get("TEST_SCREENSHOTS"):
         page.screenshot(path=f"{folder}/aviso.png")

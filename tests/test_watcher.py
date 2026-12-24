@@ -8,7 +8,7 @@ import requests
 
 from aimharder import LoginError, SessionExpired
 from conftest import ADMIN, box_class, set_status
-from watcher import CHANGED, DAYS_AHEAD, LOST, SETTLE_SECONDS, Watcher, next_turn
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, SETTLE_SECONDS, Watcher, next_turn
 
 NOW = datetime(2027, 1, 4, 12, 0)
 STARTS = datetime(2027, 1, 7, 19, 0)
@@ -300,6 +300,7 @@ def test_blocked_users_are_not_signed_in(store, aimharder):
         ("booked", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("waitlisted", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("booked", box_class(WOD_ID, "19", WOD), ("failed", LOST)),
+        ("waitlisted", box_class(WOD_ID, "19", WOD), ("failed", LOST_WAITING)),
         ("booked", box_class(WOD_ID, "19", WOD, cancelled_id=5, book_state=1), ("failed", CHANGED)),
         ("booked", box_class(99, "19", "CORE"), ("failed", LOST)),
         ("booked", box_class(WOD_ID, "20", WOD), ("failed", CHANGED)),

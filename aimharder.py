@@ -65,6 +65,11 @@ def explain(error: Exception) -> str:
     return str(error)
 
 
+def quote(message: str | None) -> str:
+    """Show the user a text written by AimHarder, making clear that it is not ours. It is empty if there is none."""
+    return f"AimHarder dice: «{message.replace('<br>', ' ')}»" if message else ""
+
+
 def start_time(item: dict, day: date) -> datetime:
     """Return when a class starts. Its timeid is the start time and the length in minutes, like 0730_60."""
     timeid = item["timeid"]
