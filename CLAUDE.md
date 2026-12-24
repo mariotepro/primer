@@ -46,5 +46,5 @@ Antes de un cambio que afecte a las reservas: qué puede fallar, qué gravedad t
 
 ## Seguridad
 
-- El repositorio es público: nada de contraseñas, claves, datos de usuarios ni respuestas reales que los contengan.
+- El repositorio es público: nada de contraseñas, claves, datos de usuarios, detalles de la infraestructura (servidores, dominios, redes) ni respuestas reales que los contengan.
 - Las contraseñas se guardan cifradas y no aparecen en registros, errores ni pantallas.

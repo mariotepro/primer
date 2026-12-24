@@ -3,18 +3,19 @@ Aplicación de reserva por adelantado de clases en Aimharder
 
 Cómo funciona por dentro, con diagramas: [docs/funcionamiento.md](docs/funcionamiento.md).
 
-## Despliegue en Portainer
-1. En **Stacks > Add stack**, pega `compose.yaml` y añade estas variables de entorno:
+## Despliegue
+1. Copia `compose.yaml` en el servidor y define estas variables de entorno, por ejemplo en un fichero `.env` a su lado:
 
    | Variable | Valor |
    |---|---|
+   | `PRIMER_REGISTRY` | El registro de imágenes del que se descarga la app |
    | `PRIMER_KEY` | La salida de `openssl rand -base64 32 \| tr '+/' '-_'` |
    | `PRIMER_ADMIN` | El correo de AimHarder del administrador: reserva siempre primero y es el único que ve el panel de usuarios (`/admin`) |
 
    `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde, todos los usuarios tienen que volver a entrar.
 
-2. En el Nginx Proxy Manager de clio, crea un proxy host de `primer.mariote.pro` al puerto 8001 de clio, sin certificado.
-3. En el del VPS, crea otro de `primer.mariote.pro` al Nginx Proxy Manager de clio por WireGuard, con certificado y **Force SSL**. Sin HTTPS no se puede entrar.
+2. Arranca la app con `docker compose up -d`.
+3. Pon delante un proxy con HTTPS. Sin HTTPS no se puede entrar. El proxy tiene que añadir la dirección del visitante al final de `X-Forwarded-For`.
 
 Los datos quedan en el volumen `data`.
 

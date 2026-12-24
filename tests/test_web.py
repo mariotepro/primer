@@ -483,7 +483,7 @@ def test_an_account_cannot_be_tried_too_many_times(app, aimharder):
         ("2a00:1450:4003:80f::1", "2a00:1450:4003:80f:ffff::2", 429),
         ("2a00:1450:4003:80f::1", "2a00:1450:4003:810::1", 401),
         # The address of a proxy, or none, would be shared by everyone.
-        ("10.99.0.1", "10.99.0.1", 401),
+        ("10.0.0.1", "10.0.0.1", 401),
         ("unknown", "unknown", 401),
     ],
 )
