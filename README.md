@@ -42,12 +42,12 @@ docker compose start primer
 Las copias de seguridad anteriores siguen necesitando la clave antigua. Si alguien ha robado la clave, no esperes para el paso 3 y avisa a los usuarios de que cambien su contraseña de AimHarder.
 
 ## Publicar una versión
-Cambia `VERSION` en `web.py` y la etiqueta en `compose.yaml`; un test comprueba que coinciden. Con esa versión en lugar de `X.Y`:
+Cambia `VERSION` en `web.py` y la etiqueta en `compose.yaml`; un test comprueba que coinciden. Con esa versión en lugar de `X.Y` y tu registro de imágenes en lugar de `REGISTRO`:
 
 ```sh
-docker login code.mariote.pro
-docker build --platform linux/amd64 -t code.mariote.pro/mariote/primer:X.Y .
-docker push code.mariote.pro/mariote/primer:X.Y
+docker login REGISTRO
+docker build --platform linux/amd64 -t REGISTRO/primer:X.Y .
+docker push REGISTRO/primer:X.Y
 ```
 
 Después cambia la etiqueta en el servidor y vuelve a desplegar.

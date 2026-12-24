@@ -417,13 +417,17 @@ def test_old_accesses_and_those_that_do_not_fit_are_deleted(store):
     # Data
     now = datetime(2027, 1, 4)
     store.save_user(ADMIN, "buena")
+    ana = store.save_user("ana@box.es", "buena")
     store.log_access(now - LOG_KEPT - timedelta(seconds=1), "rejected", ADMIN, "1.1.1.1")
 
     # Mock methods
     with patch("store.MAX_ACCESSES", 3):
         # Invoke method
-        for number in range(5):
-            store.log_access(now, "rejected", ADMIN, f"8.8.8.{number}")
+        for number in range(6):
+            # Those of a deleted user leave gaps in the numbers.
+            store.log_access(now, "rejected", "ana@box.es" if number == 4 else ADMIN, f"8.8.8.{number}")
+            if number == 4:
+                store.delete_user(ana)
 
     # Asserts
-    assert [item["address"] for item in store.accesses()] == ["8.8.8.4", "8.8.8.3", "8.8.8.2", "8.8.8.1"]
+    assert [item["address"] for item in store.accesses()] == ["8.8.8.5", "8.8.8.3", "8.8.8.2"]

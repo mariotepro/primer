@@ -154,6 +154,9 @@ class Store:
         To change the key, the new one is followed by a comma and the old one.
         """
         self.path = path
+        # It has the passwords, so only the app may read it. SQLite does the same with its temporary files.
+        Path(path).touch(mode=0o600)
+        Path(path).chmod(0o600)
         self.fernet = MultiFernet([Fernet(one) for one in key.split(",")])
         self.admin = admin.strip().lower()
         with self._transaction() as db:
@@ -167,9 +170,6 @@ class Store:
                 row["day"]: (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"]))
                 for row in db.execute("SELECT * FROM schedule")
             }
-
-        # It has the passwords. SQLite gives the same permissions to its temporary files.
-        Path(path).chmod(0o600)
 
     def _use_newest_key(self, db: sqlite3.Connection) -> None:
         """Encrypt the passwords again with the first key, so that the others can be removed."""
@@ -501,8 +501,9 @@ class Store:
         """
         with self._transaction() as db:
             db.execute(
-                "DELETE FROM accesses WHERE happened_at < ? OR id <= (SELECT max(id) FROM accesses) - ?",
-                ((happened_at - LOG_KEPT).isoformat(), MAX_ACCESSES),
+                "DELETE FROM accesses WHERE happened_at < ? "
+                "OR id <= (SELECT id FROM accesses ORDER BY id DESC LIMIT 1 OFFSET ?)",
+                ((happened_at - LOG_KEPT).isoformat(), MAX_ACCESSES - 1),
             )
             db.execute(
                 "INSERT INTO accesses (happened_at, event, username, address, affected) "
