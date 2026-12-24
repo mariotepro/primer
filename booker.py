@@ -34,7 +34,7 @@ MAX_PARALLEL_CLASSES = 8
 
 RESULTS = {aimharder.BOOKED: BOOKED, aimharder.WAITLISTED: WAITLISTED}
 REASONS = {
-    aimharder.FULL: "La clase está llena",
+    aimharder.FULL: "La clase y su lista de espera están llenas",
     -2: "Tu tarifa no incluye esta clase",
     -5: "Tienes un pago pendiente",
     -7: "Ya es tarde para reservar esta clase",

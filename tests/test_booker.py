@@ -284,7 +284,7 @@ def test_changed_encryption_key_fails(store, box):
 @pytest.mark.parametrize(
     ("answer", "detail"),
     [
-        ({"bookState": FULL}, "La clase está llena"),
+        ({"bookState": FULL}, "La clase y su lista de espera están llenas"),
         ({"bookState": -12, "errorMssg": "No se puede.<br>Espera"}, "No se puede. Espera"),
     ],
 )
@@ -377,7 +377,7 @@ def test_a_place_got_before_restarting_is_not_booked_again(store, box):
 @pytest.mark.parametrize(
     ("answer", "simple", "technical"),
     [
-        ({"bookState": FULL}, "La clase está llena", "La clase está llena (bookState -1)"),
+        ({"bookState": FULL}, "La clase y su lista de espera están llenas", "La clase y su lista de espera están llenas (bookState -1)"),
         ({"bookState": -12, "errorMssg": "Penalización"}, PENALIZED, "Penalización (bookState -12)"),
     ],
 )

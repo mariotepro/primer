@@ -132,7 +132,7 @@ def test_a_failure_is_shown_over_the_page_until_it_is_understood(world, page):
 
     # Invoke method
     page.goto("/")
-    expect(window).to_contain_text("La clase está llena.")
+    expect(window).to_contain_text("La clase y su lista de espera están llenas.")
     is_modal = page.evaluate("document.querySelector('#failures').matches(':modal')")
     if folder := os.environ.get("TEST_SCREENSHOTS"):
         page.screenshot(path=f"{folder}/aviso.png")

@@ -27,7 +27,7 @@ PENALTY = {"bookState": -12, "errorMssg": "Penalización en curso"}
 ANSWERS = {
     "booked": (None, "booked", ""),
     "waiting list": ({"bookState": WAITLISTED}, "waitlisted", ""),
-    "full": ({"bookState": -1}, "failed", "La clase está llena"),
+    "full": ({"bookState": -1}, "failed", "La clase y su lista de espera están llenas"),
     "plan": ({"bookState": -2}, "failed", "Tu tarifa no incluye esta clase"),
     "payment": ({"bookState": -5}, "failed", "Tienes un pago pendiente"),
     "too late": ({"bookState": -7}, "failed", "Ya es tarde para reservar esta clase"),

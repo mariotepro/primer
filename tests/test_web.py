@@ -340,7 +340,7 @@ def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
     client = browser(app)
     ask(client)
     [request] = store.pending(until=STARTS, now=NOW)
-    store.finish(request, "failed", "La clase está llena")
+    store.finish(request, "failed", "La clase y su lista de espera están llenas")
 
     # Invoke method
     before = [client.get(path).text for path in (HOME, PROFILE)]
@@ -348,7 +348,7 @@ def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
     after = client.get(HOME).text
 
     # Asserts
-    assert all("No tienes plaza en esta clase" in page and "La clase está llena." in page for page in before)
+    assert all("No tienes plaza en esta clase" in page and "La clase y su lista de espera están llenas." in page for page in before)
     assert "No tienes plaza" not in after
 
 
@@ -424,7 +424,7 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Data
     client = browser(app)
     ask(client)
-    set_status(store, 1, "failed", "La clase está llena")
+    set_status(store, 1, "failed", "La clase y su lista de espera están llenas")
 
     # Invoke method
     schedule = client.get(HOME, query_string={"dia": MONDAY})
@@ -432,8 +432,8 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     answer = client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID})
 
     # Asserts
-    assert "La clase está llena" in schedule.text
-    assert "La clase está llena" in page.text
+    assert "La clase y su lista de espera están llenas" in schedule.text
+    assert "La clase y su lista de espera están llenas" in page.text
     assert answer.location == MY_CLASSES
     assert f'name="day" value="{MONDAY}"' in page.text
     assert f'name="class_id" value="{WOD_ID}" aria-label="Reintentar' in page.text
@@ -785,7 +785,7 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
     # Invoke method
     empty = admin.get(LOG)
     store.log_booking(NOW, pending, "pending", "Todavía no estaba abierta")
-    store.log_booking(NOW + timedelta(seconds=2), pending, "failed", "La clase está llena")
+    store.log_booking(NOW + timedelta(seconds=2), pending, "failed", "La clase y su lista de espera están llenas")
     store.log_download(NOW, ANA, "downloaded", "")
     store.log_download(NOW, ANA, "failed", "AimHarder no ha respondido bien (503)")
     page = admin.get(LOG)
@@ -796,7 +796,7 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
     assert "Todavía no hay descargas" in empty.text
     assert "WOD del 11/01 a las 19:00" in page.text
     assert "04/01 a las 12:00:02" in page.text
-    for text in ("Se vuelve a intentar", "Todavía no estaba abierta", "No reservada", "La clase está llena"):
+    for text in ("Se vuelve a intentar", "Todavía no estaba abierta", "No reservada", "La clase y su lista de espera están llenas"):
         assert text in page.text
     for text in ("Descargado", "Fallida", "AimHarder no ha respondido bien (503)"):
         assert text in page.text

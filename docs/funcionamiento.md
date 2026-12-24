@@ -62,7 +62,7 @@ flowchart TD
     N -->|Sí| O["Lo vuelve a intentar cuando acabe"]
     O --> M
     N -->|No| K
-    I -->|"Llena, tarifa, pago u otro motivo"| K["No reservada"]
+    I -->|"Espera también llena, tarifa,<br>pago u otro motivo"| K["No reservada"]
     K --> M["Ventana de aviso la próxima vez que entre"]
 ```
 
@@ -82,7 +82,7 @@ stateDiagram-v2
     [*] --> R: plaza conseguida fuera de Prímer
     [*] --> E: en espera fuera de Prímer
     P --> R: AimHarder da la plaza
-    P --> E: la clase está llena, pero hay lista de espera
+    P --> E: la clase está llena
     P --> N: AimHarder la rechaza, se anula o cambia de hora
     E --> R: se libera un sitio
     R --> N: se pierde la plaza
@@ -122,7 +122,7 @@ flowchart TD
 | Visitante | Saber qué datos se guardan | Lo lee sin entrar | |
 | Usuario | Ver el horario | Ve 15 días, con filtro por tipo y un punto de color en los días con clases suyas | Si aún no se ha leído, se le dice |
 | Usuario | Programar una clase | Se reserva sola al abrirse | Si ya no existe, se le dice |
-| Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera cuando AimHarder lo permite | Ve el motivo |
+| Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |
 | Usuario | Reintentar o quitar una clase | Vuelve a la cola, o se borra | |
 | Usuario | Cancelar una plaza | Se le pregunta y se cancela en AimHarder | Si es tarde, se le avisa de que pierde la clase y decide. Si falla, conserva la plaza |
 | Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | |

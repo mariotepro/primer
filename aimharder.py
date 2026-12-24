@@ -17,6 +17,7 @@ POST = "POST"
 # bookState values, as handled by the AimHarder website itself.
 BOOKED = 1
 WAITLISTED = 0
+# The waiting list is full too: while it has room, the same call joins it and the answer is WAITLISTED.
 FULL = -1
 TOO_EARLY = -4
 
