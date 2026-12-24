@@ -10,7 +10,6 @@ import requests
 
 from aimharder import LoginError, SessionExpired, explain, start_time
 from booker import RESULTS, box_now, sign_in
-from notifier import Notifier
 from store import DOWNLOADED, FAILED, PENDING, Store, UserRequest
 
 DAYS_AHEAD = 15
@@ -22,9 +21,6 @@ NIGHT_ENDS = clock(6, 30)
 SETTLE_SECONDS = 5
 # What is common to all users: bookState is left out because it belongs to who asks.
 SHARED_FIELDS = ("id", "timeid", "time", "className", "boxName", "ocupation", "limit", "cancelledId")
-
-# About an hour and a half, so that a short failure does not bother the admin.
-FAILURES_TO_WARN = 3
 
 CHANGED = "La clase se ha anulado o ha cambiado de hora"
 LOST = "Ya no tienes plaza en AimHarder"
@@ -49,12 +45,9 @@ def next_turn(now: datetime) -> datetime:
 class Watcher:
     """Reads AimHarder from time to time, so that the website only has to read the database."""
 
-    def __init__(self, store: Store, notifier: Notifier):
+    def __init__(self, store: Store):
         """Work on the given store."""
         self.store = store
-        self.notifier = notifier
-        # Turns in a row in which nobody could read the schedule.
-        self.failures = 0
         # Set it to read AimHarder now instead of waiting for the next turn.
         self.wake = Event()
         # Users whose stored password no longer works.
@@ -77,19 +70,10 @@ class Watcher:
         """Update the schedule with the first user that can sign in, and the places of everyone."""
         active = self.store.active_requests(since=box_now())
         schedule_saved = False
-        users = [u for u in self.store.users() if not u["blocked"]]
-        for user in users:
+        for user in (u for u in self.store.users() if not u["blocked"]):
             placed = [r for r in active if r.user_id == user["id"] and r.status != PENDING]
             schedule_saved = self._check_user(user, placed, schedule_saved)
-        self._count_failures(failed=bool(users) and not schedule_saved)
         self._drop_changed([r for r in active if r.status == PENDING])
-
-    def _count_failures(self, failed: bool) -> None:
-        """Tell the admin, only once, when AimHarder has not been read for several turns in a row."""
-        self.failures = self.failures + 1 if failed else 0
-        if self.failures == FAILURES_TO_WARN:
-            text = "Nadie ha podido leer el horario las últimas veces. El motivo está en el Registro de actividad."
-            self.notifier.send(self.store.admin, "no se puede leer AimHarder", text)
 
     def _check_user(self, user: dict, placed: list[UserRequest], schedule_saved: bool) -> bool:
         """Check the places of a user, saving the schedule first if needed. Return whether it is saved."""
@@ -117,13 +101,9 @@ class Watcher:
 
     def _reject(self, user: dict) -> None:
         """Ask the user to sign in again, unless they have a new password or have been deleted meanwhile."""
-        is_known = user["id"] in self.rejected
         current = self.store.user(user["username"])
         if current and current["password"] == user["password"]:
             self.rejected.add(user["id"])
-            if not is_known:
-                text = "AimHarder ha rechazado tu contraseña guardada. Entra otra vez en Prímer para poder reservar."
-                self.notifier.send(user["username"], "vuelve a entrar", text)
 
     def _save_schedule(self, classes_by_day: dict[date, list[dict]]) -> None:
         """Store the classes of each day, without what belongs to the user who read them."""
@@ -158,12 +138,7 @@ class Watcher:
             return
         day = request.starts_at.date()
         moved = item is None and any(key[0] == request.class_id and key[1].date() == day for key in found)
-        self._fail(request, CHANGED if cancelled or moved else LOST)
-
-    def _fail(self, request: UserRequest, reason: str) -> None:
-        """Record that a user will not have a place and tell the user, unless it has changed meanwhile."""
-        if self.store.change_status(request, FAILED, reason):
-            self.notifier.class_failed(request.username, request.class_name, request.starts_at, reason)
+        self.store.change_status(request, FAILED, CHANGED if cancelled or moved else LOST)
 
     def _drop_changed(self, pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""
@@ -174,4 +149,4 @@ class Watcher:
             found = next((c for c in classes if c["id"] == request.class_id), None)
             if found and (found["cancelledId"] is not None or start_time(found, day) != request.starts_at):
                 LOGGER.info("Request %s: the class has changed", request.id)
-                self._fail(request, CHANGED)
+                self.store.change_status(request, FAILED, CHANGED)

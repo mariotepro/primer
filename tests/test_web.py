@@ -54,7 +54,7 @@ def watcher(store):
     ]
     for day in (NOW.date(), date.fromisoformat(MONDAY)):
         store.save_schedule(day, classes, NOW)
-    return Watcher(store, Mock())
+    return Watcher(store)
 
 
 @pytest.fixture
@@ -317,6 +317,39 @@ def test_unavailable_classes_cannot_be_asked_for(app, store, class_id, day):
     # Asserts
     assert "Esa clase ya no está disponible" in page.text
     assert store.user_requests(1, since=NOW) == []
+
+
+@pytest.mark.parametrize(
+    "data", [{"day": "ayer", "class_id": WOD_ID}, {"day": MONDAY, "class_id": "x"}, {"day": MONDAY}]
+)
+def test_impossible_data_is_explained(app, store, data):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.post(REQUESTS, data=data)
+
+    # Asserts
+    assert page.status_code == 400
+    assert "No se ha entendido la petición" in page.text
+    assert store.user_requests(1, since=NOW) == []
+
+
+def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
+    # Data
+    client = browser(app)
+    ask(client)
+    [request] = store.pending(until=STARTS, now=NOW)
+    store.finish(request, "failed", "La clase está llena")
+
+    # Invoke method
+    before = [client.get(path).text for path in (HOME, PROFILE)]
+    client.post("/avisos", data={"request_id": [request.id, "x"]})
+    after = client.get(HOME).text
+
+    # Asserts
+    assert all("No tienes plaza en esta clase" in page and "La clase está llena." in page for page in before)
+    assert "No tienes plaza" not in after
 
 
 def test_users_only_see_and_remove_their_own_requests(app, store):

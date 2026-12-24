@@ -1,5 +1,5 @@
 [tool.pytest.ini_options]
-pythonpath = "."
+pythonpath = [".", "tests/functional"]
 
 [tool.coverage.run]
 branch = true

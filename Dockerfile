@@ -2,7 +2,7 @@ FROM python:3.13-slim
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir --only-binary :all: --require-hashes -r requirements.txt
-COPY aimharder.py booker.py notifier.py store.py watcher.py web.py ./
+COPY aimharder.py booker.py store.py watcher.py web.py ./
 COPY static static
 COPY templates templates
 RUN useradd --uid 1000 primer && install -d -o primer /data

@@ -6,9 +6,6 @@ services:
     environment:
       PRIMER_KEY: ${PRIMER_KEY:?}
       PRIMER_ADMIN: ${PRIMER_ADMIN:?}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     ports:
       - "8001:8000"
     volumes:

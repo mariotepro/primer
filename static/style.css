@@ -225,4 +225,5 @@ a { color: var(--accent); }
 dialog { width: calc(100% - 2rem); max-width: 28rem; padding: 0; border: 1px solid var(--border); border-radius: .75rem; background: var(--background); color: inherit; }
 dialog::backdrop { background: rgb(0 0 0 / 60%); }
 /* The space is inside, so that only a tap out of the box is a tap on the dialog itself. */
-dialog > div { padding: 1.25rem; }
+dialog > div, #failures { padding: 1.25rem; }
+#failures form { margin-top: 1rem; }

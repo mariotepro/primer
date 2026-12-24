@@ -31,7 +31,6 @@ from werkzeug.wrappers import Response
 from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, start_time
 from booker import OPENS_BEFORE, Booker, box_now
 from booker import sign_in as open_session
-from notifier import Notifier
 from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
 from watcher import DAYS_AHEAD, Watcher, place_status
 
@@ -125,6 +124,12 @@ def hue(class_type: str) -> int:
     return HUES.get(class_type, zlib.crc32(class_type.encode()) % 360)
 
 
+@site.app_context_processor
+def failures() -> dict:
+    """Let every page tell the user which classes they have not got, until they say that they know."""
+    return {"unseen_failures": current_app.config["STORE"].unseen_failures(g.user["id"]) if "user" in g else []}
+
+
 @site.before_request
 def require_user() -> Response | None:
     """Send to the sign-in page who has not signed in, is blocked or has a stored password that no longer works."""
@@ -199,6 +204,13 @@ def old_page(error: CSRFError) -> tuple[str, int]:
     LOGGER.warning("Form rejected: %s", error.description)
     text = "Has cambiado de cuenta o de sesión desde que la abriste, así que no se ha hecho nada."
     return render_template("error.html", title="Esta página se ha quedado antigua", text=text), requests.codes.bad_request
+
+
+@site.errorhandler(requests.codes.bad_request)
+def bad_form(_: Exception) -> tuple[str, int]:
+    """Explain that the data of a form makes no sense, which the buttons of the app never send."""
+    text = "Los datos enviados no son válidos, así que no se ha hecho nada."
+    return render_template("error.html", title="No se ha entendido la petición", text=text), requests.codes.bad_request
 
 
 @site.get("/entrar")
@@ -342,8 +354,12 @@ def filter_class_types() -> Response:
 @site.post("/reservas")
 def add_request() -> Response:
     """Ask for a class, taking its name and time from the schedule and not from the form."""
-    day = date.fromisoformat(request.form["day"])
-    class_id = int(request.form["class_id"])
+    try:
+        day, class_id = date.fromisoformat(request.form["day"]), int(request.form["class_id"])
+    except ValueError:
+        LOGGER.warning("User %s asked for a class with impossible data", g.user["id"])
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+        abort(requests.codes.bad_request)
     classes, _ = upcoming_classes(day)
     chosen = next((c for c in classes if c["id"] == class_id), None)
     if chosen:
@@ -358,6 +374,13 @@ def remove_request(request_id: int) -> Response:
     """Drop a request that has no place in AimHarder."""
     current_app.config["STORE"].remove_request(g.user["id"], request_id)
     return go_back()
+
+
+@site.post("/avisos")
+def dismiss_failures() -> Response:
+    """Stop telling about the classes that the user has just read, and not about later ones."""
+    current_app.config["STORE"].mark_seen(g.user["id"], request.form.getlist("request_id", type=int))
+    return redirect(url_for(SCHEDULE))
 
 
 @site.get("/reservas/<int:request_id>/cancelar")
@@ -533,9 +556,8 @@ def main() -> None:
     logging.getLogger("urllib3").setLevel(logging.INFO)
     key = os.environ["PRIMER_KEY"]
     store = Store(os.environ.get("PRIMER_DB", "primer.db"), key, os.environ["PRIMER_ADMIN"])
-    notifier = Notifier(*(os.environ.get(name, "") for name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD")))
-    watcher = Watcher(store, notifier)
-    for task in (watcher.run, Booker(store, watcher.wake, notifier).run):
+    watcher = Watcher(store)
+    for task in (watcher.run, Booker(store, watcher.wake).run):
         Thread(target=run_or_exit, args=(task,), daemon=True).start()
     # The cookie key is derived from the encryption key, so there is only one secret to set up.
     cookie_key = hashlib.sha256(b"cookies" + key.encode()).hexdigest()

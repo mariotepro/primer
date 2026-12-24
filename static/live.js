@@ -111,7 +111,7 @@ async function check() {
 
 document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (!form.closest("[data-live], dialog")) return;
+  if (!form.closest("[data-live]") && !dialog.contains(form)) return;
   event.preventDefault();
   await ask(form, form.action, { method: "POST", body: new FormData(form, event.submitter) });
 });

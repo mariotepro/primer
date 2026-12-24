@@ -136,6 +136,24 @@ def test_a_penalty_does_not_postpone_the_request_that_gets_the_id_of_a_removed_o
     assert store.user_requests(user_id, since=STARTS)[0]["retry_at"] is None
 
 
+def test_failures_are_unseen_until_the_user_reads_them_or_asks_again(store):
+    # Data
+    ana, luis = store.save_user("ana", PASSWORD), store.save_user("luis", PASSWORD)
+    for class_id in range(3):
+        store.add_request(ana, class_id, CLASS_NAME, STARTS)
+    for request in store.pending(until=STARTS, now=STARTS):
+        store.finish(request, FAILED, "motivo")
+
+    # Invoke method
+    store.mark_seen(luis, [1])
+    store.mark_seen(ana, [2])
+    store.add_request(ana, 2, CLASS_NAME, STARTS)
+
+    # Asserts
+    assert [(f["id"], f["detail"]) for f in store.unseen_failures(ana)] == [(1, "motivo")]
+    assert store.unseen_failures(luis) == []
+
+
 def test_databases_of_the_first_version_are_updated(tmp_path):
     # Data
     path = str(tmp_path / "old.db")
