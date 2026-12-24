@@ -3,6 +3,7 @@
 import logging
 import re
 import runpy
+import sqlite3
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -13,9 +14,29 @@ import requests
 from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
 from conftest import ADMIN, BOOKING_ID, box_class, set_status
-from store import PENALTY_LASTS
+from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED
 from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher
-from web import LATE, VERSION, create_app, day_statuses, failures_title, hue, run_or_exit
+from web import (
+    COOKIE,
+    LATE,
+    MAX_ASKS,
+    MAX_BODY_BYTES,
+    MAX_PENDING,
+    MAX_SIGN_INS,
+    MAX_SIGN_INS_BY_ADDRESS,
+    MAX_WAITING_FOR_AIMHARDER,
+    SESSION_OVER,
+    OLD_COOKIE,
+    TOO_MANY_ASKS,
+    TOO_MANY_PENDING,
+    TOO_MANY_SIGN_INS,
+    VERSION,
+    create_app,
+    day_statuses,
+    failures_title,
+    hue,
+    run_or_exit,
+)
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -227,10 +248,10 @@ def test_a_form_opened_before_changing_account_does_not_act_on_the_new_one(app, 
     app.config["WTF_CSRF_ENABLED"] = True
     # As a browser does, because the token is only accepted from the same website.
     client.environ_base["HTTP_REFERER"] = "https://localhost/"
-    form = {"day": MONDAY, "class_id": WOD_ID, "csrf_token": token(client.get(HOME))}
-    with client.session_transaction() as session:
-        session["accounts"] = [ANA, LUIS]
     store.save_user(LUIS, "buena")
+    with client.session_transaction() as session:
+        session["tokens"] = {**session["tokens"], LUIS: store.open_session(LUIS, NOW)}
+    form = {"day": MONDAY, "class_id": WOD_ID, "csrf_token": token(client.get(HOME))}
 
     # Invoke method
     before = client.post(REQUESTS, data=form)
@@ -278,19 +299,283 @@ def test_an_account_that_is_blocked_leaves_the_others_open(app, store):
     assert f"<small>{ANA}</small>" in page.text
 
 
-def test_sessions_from_before_several_accounts_still_work(app):
-    # Data
-    client = browser(app)
+def old_browser(app, store, *usernames):
+    """Browser with a cookie from before version 1.18, and the users as that version left them."""
+    client = app.test_client()
+    client.environ_base["wsgi.url_scheme"] = "https"
+    for username in usernames:
+        store.save_user(username, "buena")
+    with store._transaction() as db:
+        db.execute("UPDATE users SET old_cookies_until = '2027-02-01'")
     with client.session_transaction() as session:
-        del session["accounts"]
+        session["username"] = usernames[-1]
+        # The first versions only had one account.
+        if len(usernames) > 1:
+            session["accounts"] = list(usernames)
+    return client
+
+
+@pytest.mark.parametrize("usernames", [(ANA,), (LUIS, ANA)])
+def test_nobody_has_to_sign_in_again_after_updating(app, store, usernames):
+    # Data
+    client = old_browser(app, store, *usernames)
 
     # Invoke method
-    page = client.get(HOME)
-    add_account(client, LUIS)
+    pages = [client.get(HOME) for _ in range(2)]
 
     # Asserts
+    assert [page.status_code for page in pages] == [200, 200]
+    assert all(name in pages[1].text for name in usernames)
+    with store._transaction() as db:
+        assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == len(usernames)
+
+
+def test_who_was_blocked_before_updating_is_still_out(app, store):
+    # Data
+    client = old_browser(app, store, ANA)
+    with store._transaction() as db:
+        db.execute("UPDATE users SET blocked = 1")
+
+    # Invoke method
+    pages = [client.get(HOME, follow_redirects=True), client.get(HOME, follow_redirects=True)]
+
+    # Asserts
+    assert [page.request.path for page in pages] == [SIGN_IN, SIGN_IN]
+    assert f"{ANA}: {BLOCKED}" in pages[0].text
+
+
+def test_a_session_opened_while_the_user_is_being_blocked_does_not_work(store):
+    # Data
+    store.save_user(ANA, "buena")
+    store.set_blocked(1, True)
+
+    # Invoke method
+    token = store.open_session(ANA, NOW)
+
+    # Asserts
+    assert store.session_user(ANA, token, NOW) is None
+
+
+@pytest.mark.parametrize("ending", ["sign out", "new password", "delete", "block", "time"])
+def test_an_old_cookie_that_was_copied_also_stops_working(app, store, ending):
+    # Data
+    client = old_browser(app, store, ANA)
+    thief = copy_cookie(app, client)
+    client.get(HOME)
+    now = NOW
+
+    # Invoke method
+    if ending == "sign out":
+        client.post("/salir")
+    elif ending == "new password":
+        app.test_client().post(SIGN_IN, data={"username": ANA, "password": "nueva"})
+    elif ending == "delete":
+        client.post("/perfil/borrar")
+        browser(app)
+    elif ending == "block":
+        store.set_blocked(1, True)
+        store.set_blocked(1, False)
+    else:
+        now = datetime(2027, 2, 1, 0, 0, 1)
+    with patch("web.box_now", return_value=now):
+        after = thief.get(HOME, follow_redirects=True)
+
+    # Asserts
+    assert after.request.path == SIGN_IN
+    assert f"{ANA}: {SESSION_OVER}" in after.text
+
+
+def copy_cookie(app, client):
+    """Browser of someone who has copied the cookie of another."""
+    thief = app.test_client()
+    thief.environ_base["wsgi.url_scheme"] = "https"
+    thief.set_cookie(COOKIE, client.get_cookie(COOKIE).value, secure=True)
+    return thief
+
+
+@pytest.mark.parametrize("ending", ["sign out", "new password", "sign in again", "delete", "block", "unused", "a year"])
+def test_a_copied_cookie_stops_working_when_the_session_ends(app, store, ending):
+    # Data
+    admin, client = browser(app, ADMIN), browser(app)
+    thief = copy_cookie(app, client)
+    before = thief.get(HOME).status_code
+    now = NOW
+
+    # Invoke method
+    if ending == "sign out":
+        client.post("/salir")
+    elif ending == "new password":
+        app.test_client().post(SIGN_IN, data={"username": ANA, "password": "nueva"})
+    elif ending == "sign in again":
+        add_account(client, ANA)
+    elif ending == "delete":
+        client.post("/perfil/borrar")
+        browser(app)
+    elif ending == "block":
+        admin.post("/admin/usuarios/bloquear", data={"username": ANA})
+        admin.post("/admin/usuarios/desbloquear", data={"username": ANA})
+    else:
+        now += SESSION_UNUSED if ending == "unused" else SESSION_LASTS
+        if ending == "a year":
+            with store._transaction() as db:
+                db.execute("UPDATE sessions SET last_seen = ?", (now.isoformat(),))
+    with patch("web.box_now", return_value=now):
+        after = thief.get(HOME)
+
+    # Asserts
+    assert before == 200
+    assert after.location == SIGN_IN
+
+
+def test_signing_in_elsewhere_with_the_same_password_keeps_the_other_sessions(app):
+    # Data
+    phone, computer = browser(app), browser(app)
+
+    # Invoke method
+    computer.post("/salir")
+
+    # Asserts
+    assert phone.get(HOME).status_code == 200
+
+
+def test_each_session_records_when_it_is_used(app, store):
+    # Data
+    used, unused = browser(app), browser(app)
+    almost, later = NOW + SESSION_UNUSED - timedelta(days=1), NOW + SESSION_UNUSED
+
+    # Invoke method
+    with patch("web.box_now", return_value=almost):
+        used.get(HOME)
+    with patch("web.box_now", return_value=later):
+        answers = [client.get(HOME).status_code for client in (used, unused)]
+
+    # Asserts
+    assert answers == [200, 302]
+
+
+def try_to_sign_in(app, username, address=None):
+    """Send a wrong password and return the page."""
+    environ = {"REMOTE_ADDR": address} if address else {}
+    return app.test_client().post(SIGN_IN, data={"username": username, "password": "mala"}, environ_overrides=environ)
+
+
+def test_an_account_cannot_be_tried_too_many_times(app, aimharder):
+    # Mock methods
+    aimharder.side_effect = LoginError
+
+    # Invoke method
+    codes = [try_to_sign_in(app, ANA).status_code for _ in range(MAX_SIGN_INS)]
+    page = try_to_sign_in(app, ANA)
+    other = try_to_sign_in(app, LUIS)
+
+    # Asserts
+    assert set(codes) == {401}
+    assert (page.status_code, TOO_MANY_SIGN_INS in page.text) == (429, True)
+    assert other.status_code == 401
+    assert aimharder.call_count == MAX_SIGN_INS + 1
+
+
+@pytest.mark.parametrize(
+    ("address", "last", "code"),
+    [
+        ("8.8.8.8", "8.8.8.8", 429),
+        ("8.8.8.8", "8.8.4.4", 401),
+        ("2a00:1450:4003:80f::1", "2a00:1450:4003:80f:ffff::2", 429),
+        ("2a00:1450:4003:80f::1", "2a00:1450:4003:810::1", 401),
+        # The address of a proxy, or none, would be shared by everyone.
+        ("10.0.0.1", "10.0.0.1", 401),
+        ("unknown", "unknown", 401),
+    ],
+)
+def test_an_address_cannot_try_too_many_accounts(app, aimharder, address, last, code):
+    # Mock methods
+    aimharder.side_effect = LoginError
+
+    # Invoke method
+    for number in range(MAX_SIGN_INS_BY_ADDRESS):
+        try_to_sign_in(app, f"{number}@box.es", address)
+    page = try_to_sign_in(app, ANA, last)
+
+    # Asserts
+    assert page.status_code == code
+
+
+@pytest.mark.parametrize("username", ["", "ñ@box.es", "\x00", "' OR 1=1 --", "<script>alert(1)</script>", "a" * 60_000])
+def test_strange_names_are_only_wrong(app, store, aimharder, username):
+    # Mock methods
+    aimharder.side_effect = LoginError
+
+    # Invoke method
+    page = try_to_sign_in(app, username)
+
+    # Asserts
+    assert page.status_code == 401
+    assert "<script>alert" not in page.text
+    assert store.users() == []
+
+
+def test_a_few_slow_answers_of_aimharder_do_not_take_all_the_threads(app, store, box, aimharder):
+    # Data
+    client = booked(app, store)
+    places = app.config["WAITING_FOR_AIMHARDER"]
+    for _ in range(MAX_WAITING_FOR_AIMHARDER):
+        places.acquire()
+
+    # Invoke method
+    answers = [client.post(CANCEL), try_to_sign_in(app, LUIS)]
+    page = client.get(HOME)
+    places.release()
+    # It gives the place back, also after an error.
+    aimharder.side_effect = LoginError
+    after = [try_to_sign_in(app, LUIS).status_code for _ in range(2)]
+
+    # Asserts
+    assert [a.status_code for a in answers] == [503, 503]
+    assert "Hay demasiada gente a la vez" in answers[0].text
     assert page.status_code == 200
-    assert f'value="{ANA}"' in client.get(HOME).text
+    assert after == [401, 401]
+    box.return_value.cancel.assert_not_called()
+
+
+def test_a_user_cannot_have_too_many_classes_waiting(app, store):
+    # Data
+    client = browser(app)
+    for number in range(MAX_PENDING - 1):
+        store.add_request(1, 100 + number, "WOD", STARTS)
+    ask(client)
+
+    # Invoke method
+    again = ask(client)
+    another = ask(client, OPEN_ID)
+
+    # Asserts
+    assert TOO_MANY_PENDING not in again.text
+    assert TOO_MANY_PENDING in another.text
+    assert len(store.user_requests(1, since=NOW)) == MAX_PENDING
+
+
+def test_a_user_cannot_ask_too_many_times(app, store):
+    # Data
+    client = browser(app)
+    for _ in range(MAX_ASKS):
+        client.post(REQUESTS, data={"day": MONDAY, "class_id": WOD_ID})
+
+    # Invoke method
+    page = ask(client, OPEN_ID)
+
+    # Asserts
+    assert TOO_MANY_ASKS in page.text
+    assert [r["class_id"] for r in store.user_requests(1, since=NOW)] == [WOD_ID]
+
+
+@pytest.mark.parametrize("path", [f"/reservas/{10**30}/quitar", "/avisos"])
+def test_impossible_numbers_are_explained(app, path):
+    # Invoke method
+    page = browser(app).post(path, data={"request_id": 10**30})
+
+    # Asserts
+    assert page.status_code == 400
+    assert "Algo ha fallado" in page.text
 
 
 def test_asks_for_a_class(app, store):
@@ -760,7 +1045,8 @@ def test_users_cannot_use_the_admin_panel(app, store):
     # Invoke method
     page = client.get(HOME)
     answers = [client.get(PANEL), client.get(LOG)] + [
-        client.post(f"/admin/usuarios/1/{action}") for action in ("bloquear", "desbloquear", "borrar")
+        client.post(f"/admin/usuarios/{action}", data={"username": LUIS})
+        for action in ("bloquear", "desbloquear", "borrar")
     ]
 
     # Asserts
@@ -797,7 +1083,8 @@ def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
     assert "Todavía no ha entrado" in page.text
     assert "AimHarder no acepta su contraseña" in page.text
     assert "buena" not in page.text
-    assert "/admin/usuarios/3/borrar" not in page.text
+    assert f'aria-label="Borrar a {ADMIN}"' not in page.text
+    assert f'aria-label="Borrar a {ANA}"' in page.text
 
 
 def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store):
@@ -856,10 +1143,10 @@ def test_blocked_users_are_out_until_unblocked(app):
     ana, admin = browser(app), browser(app, ADMIN)
 
     # Invoke method
-    panel = admin.post("/admin/usuarios/1/bloquear", follow_redirects=True)
+    panel = admin.post("/admin/usuarios/bloquear", data={"username": ANA}, follow_redirects=True)
     open_page = ana.get(HOME, follow_redirects=True)
     new_sign_in = ana.post(SIGN_IN, data={"username": ANA, "password": "buena"})
-    admin.post("/admin/usuarios/1/desbloquear")
+    admin.post("/admin/usuarios/desbloquear", data={"username": ANA})
     after = browser(app).get(HOME)
 
     # Asserts
@@ -874,7 +1161,7 @@ def test_the_session_of_a_deleted_user_is_not_valid_for_who_gets_their_id(app, s
     admin, ana = browser(app, ADMIN), browser(app)
 
     # Invoke method
-    admin.post("/admin/usuarios/2/borrar")
+    admin.post("/admin/usuarios/borrar", data={"username": ANA})
     luis_id = store.save_user(LUIS, "buena")
     answer = ana.get(HOME)
 
@@ -1028,7 +1315,10 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
     tasks = [call.kwargs["args"][0].__qualname__ for call in thread.call_args_list]
     assert tasks == ["Watcher.run", "Booker.run"]
     assert thread.return_value.start.call_count == 2
-    assert serve.call_args.kwargs == {"port": 8000}
+    options = serve.call_args.kwargs
+    assert (options["port"], options["max_request_body_size"]) == (8000, MAX_BODY_BYTES)
+    assert options["threads"] > MAX_WAITING_FOR_AIMHARDER
+    assert options["ident"] is None
     assert not logging.getLogger("urllib3").isEnabledFor(logging.DEBUG)
 
 
@@ -1123,3 +1413,135 @@ def test_the_page_notices_that_a_class_opens_although_nobody_asked_for_it(app):
 
     # Asserts
     assert states[0] == states[1] != states[2]
+
+
+def events(store):
+    """Return what has been recorded, the oldest first."""
+    return [(item["event"], item["username"], item["affected"]) for item in reversed(store.accesses())]
+
+
+@pytest.mark.parametrize("action", ["bloquear", "desbloquear", "borrar"])
+@pytest.mark.parametrize("username", [ADMIN, "nadie@box.es"])
+def test_the_admin_cannot_act_on_themselves_or_on_who_is_not_there(app, store, action, username):
+    # Data
+    admin = browser(app, ADMIN)
+
+    # Invoke method
+    answer = admin.post(f"/admin/usuarios/{action}", data={"username": username})
+
+    # Asserts
+    assert answer.status_code == 400
+    assert not store.user(ADMIN)["blocked"]
+
+
+def test_the_admin_sees_who_enters_and_who_tries_to(app, store, aimharder):
+    # Data
+    admin = browser(app, ADMIN)
+    browser(app)
+    stranger = app.test_client()
+
+    # Invoke method
+    admin.post("/admin/usuarios/bloquear", data={"username": ANA})
+    stranger.post(SIGN_IN, data={"username": ANA, "password": "buena"})
+    admin.post("/admin/usuarios/desbloquear", data={"username": ANA})
+    aimharder.side_effect = LoginError("mal")
+    stranger.post(SIGN_IN, data={"username": ANA, "password": "mala"}, environ_base={"REMOTE_ADDR": "8.8.8.8"})
+    stranger.post(SIGN_IN, data={"username": "mi-contraseña", "password": "x"})
+    page = admin.get(LOG).text
+    before = events(store)
+    admin.post("/admin/usuarios/borrar", data={"username": ANA})
+
+    # Asserts
+    assert before == [
+        ("entered", ADMIN, None),
+        ("entered", ANA, None),
+        ("user_blocked", ADMIN, ANA),
+        ("blocked", ANA, None),
+        ("user_unblocked", ADMIN, ANA),
+        ("rejected", ANA, None),
+    ]
+    for text in ("Contraseña incorrecta", "Desde 8.8.8.8", f"Ha bloqueado a {ANA}"):
+        assert text in page
+    assert "mi-contraseña" not in page
+    # Nothing is left of a deleted user.
+    assert events(store) == [("entered", ADMIN, None), ("user_deleted", ADMIN, None)]
+
+
+def test_signs_in_even_if_the_access_cannot_be_recorded(app, store):
+    # Mock methods
+    with patch.object(store, "log_access", side_effect=sqlite3.OperationalError("disk full")):
+        # Invoke method
+        client = browser(app)
+
+    # Asserts
+    assert client.get(HOME).status_code == 200
+
+
+def test_every_answer_tells_the_browser_what_not_to_do(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    answers = [client.get(path) for path in (HOME, "/no-existe", "/static/style.css", CHANGES)]
+
+    # Asserts
+    for answer in answers:
+        assert "default-src 'none'" in answer.headers["Content-Security-Policy"]
+        assert "frame-ancestors 'none'" in answer.headers["Content-Security-Policy"]
+        assert answer.headers["Strict-Transport-Security"] == "max-age=31536000"
+        assert answer.headers["X-Content-Type-Options"] == "nosniff"
+    assert [answer.headers["Cache-Control"] == "no-store" for answer in answers] == [True, True, False, True]
+
+
+def with_old_name(app, value):
+    """Browser with only the cookie of version 1.18."""
+    client = app.test_client()
+    client.environ_base["wsgi.url_scheme"] = "https"
+    client.set_cookie(OLD_COOKIE, value, secure=True)
+    return client
+
+
+def test_the_cookie_changes_its_name_without_signing_in_again(app):
+    # Data
+    client = with_old_name(app, browser(app).get_cookie(COOKIE).value)
+
+    # Invoke method
+    pages = [client.get(HOME) for _ in range(2)]
+    cookies = client.get_cookie(OLD_COOKIE), client.get_cookie(COOKIE)
+    client.post("/salir")
+
+    # Asserts
+    assert [page.status_code for page in pages] == [200, 200]
+    assert cookies[0] is None
+    assert (cookies[1].secure, cookies[1].http_only, cookies[1].path) == (True, True, "/")
+    assert client.get(HOME).location == SIGN_IN
+
+
+def test_a_false_cookie_with_the_old_name_is_ignored_and_removed(app):
+    # Data
+    client = with_old_name(app, "falsa")
+
+    # Invoke method
+    answer = client.get(HOME)
+
+    # Asserts
+    assert answer.location == SIGN_IN
+    assert client.get_cookie(OLD_COOKIE) is None
+
+
+def test_changing_the_key_does_not_close_the_sessions(app, store, watcher):
+    # Data
+    client = browser(app)
+    changing = create_app(store, watcher, "nueva", ["clave"])
+    finished = create_app(store, watcher, "nueva")
+    before = copy_cookie(changing, client)
+
+    # Invoke method
+    with patch("web.box_now", return_value=NOW + timedelta(minutes=1)):
+        during = before.get(HOME)
+    after = copy_cookie(finished, before).get(HOME)
+    not_renewed = copy_cookie(finished, client).get(HOME)
+
+    # Asserts
+    assert [during.status_code, after.status_code] == [200, 200]
+    assert not_renewed.location == SIGN_IN

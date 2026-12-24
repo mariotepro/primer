@@ -8,7 +8,7 @@ import requests
 
 from aimharder import LoginError, SessionExpired
 from conftest import ADMIN, box_class, set_status
-from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, SETTLE_SECONDS, Watcher, next_turn
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, REFRESH_EVERY, SETTLE_SECONDS, Watcher, next_turn
 
 NOW = datetime(2027, 1, 4, 12, 0)
 STARTS = datetime(2027, 1, 7, 19, 0)
@@ -444,3 +444,35 @@ def test_there_are_no_turns_at_night(now, expected):
 
     # Asserts
     assert turn == expected
+
+
+def test_only_who_needs_it_is_checked_between_turns(store):
+    # Data
+    watcher = Watcher(store)
+    # The clock is read when starting, and before and after each check.
+    moments = [NOW, NOW, NOW, NOW, NOW, NOW + REFRESH_EVERY, NOW + REFRESH_EVERY]
+
+    # Mock methods
+    with (
+        patch.object(watcher, "refresh", side_effect=lambda _: watcher.check_soon([ANA])) as refresh,
+        patch("watcher.time.sleep", side_effect=[None, None, KeyboardInterrupt]),
+        patch("watcher.box_now", side_effect=moments),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        # Invoke method
+        watcher.run()
+
+    # Asserts
+    assert [call.args[0] for call in refresh.call_args_list] == [None, {ANA}, None]
+
+
+def test_checking_one_user_does_not_call_aimharder_for_the_others(store, aimharder):
+    # Data
+    store.save_user(ADMIN, "buena")
+    store.save_user(ANA, "buena")
+
+    # Invoke method
+    Watcher(store).refresh({ANA})
+
+    # Asserts
+    assert [c.args[0] for c in aimharder.call_args_list] == [ANA]

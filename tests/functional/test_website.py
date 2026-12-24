@@ -1,12 +1,16 @@
 """Use cases of the website that are not booking, each through every way it can end."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
 from fake_aimharder import BOOKED, CORE, CUT_BEFORE, DOWN, HANG_AFTER, NOT_JSON, REJECTED, WAITLISTED, WOD
+from cryptography.fernet import Fernet
 from world import ADMIN, ANA, LUIS, MORNING, OPENS, STARTS, Browser, wait_until
 
 PLACE = (WOD, "20270107")
+# When everyone is read again, as soon as something wakes the watcher.
+NEXT_TURN = MORNING + timedelta(minutes=31)
 FAULTS = pytest.mark.parametrize("fault", [CUT_BEFORE, DOWN, NOT_JSON], ids=["cut", "down", "not json"])
 
 
@@ -53,10 +57,12 @@ def test_signing_in_while_aimharder_fails(world, fault):
 def test_an_old_password_asks_to_sign_in_again(world):
     # Data
     ana, luis = world.user(), world.user(LUIS)
-    ana.ask()
+    # A class that does not open during the test.
+    ana.ask(STARTS + timedelta(days=4))
     world.box.passwords[ANA] = "nueva"
 
     # Invoke method
+    world.go_to(NEXT_TURN)
     luis.sign_in(LUIS)
     wait_until(lambda: "AimHarder ya no acepta tu contraseña guardada" in ana.get("/").text, "ana has to sign in again")
     ana.sign_in(ANA, "nueva")
@@ -127,7 +133,7 @@ def test_the_schedule_hides_what_cannot_be_booked(world):
 def test_the_filter(world, types, shown):
     # Data
     ana = world.user()
-    wait_until(lambda: "WOD" in ana.get("/").text, "the schedule is read")
+    wait_until(lambda: "WOD a las" in ana.get("/?dia=2027-01-05").text, "the schedule is read")
 
     # Invoke method
     page = ana.post("/filtro", page="/", day="2027-01-05", class_type=types).text
@@ -293,12 +299,12 @@ def test_blocking_and_unblocking_a_user(world):
     ana.ask()
 
     # Invoke method
-    admin.post("/admin/usuarios/2/bloquear")
+    admin.post("/admin/usuarios/bloquear", username=ANA)
     inside = ana.get("/")
     again = Browser(world).sign_in(ANA)
     world.go_to(OPENS + timedelta(seconds=1))
     booked_while_blocked = world.box.count(ANA, "book")
-    admin.post("/admin/usuarios/2/desbloquear")
+    admin.post("/admin/usuarios/desbloquear", username=ANA)
     ana.sign_in(ANA)
 
     # Asserts
@@ -313,8 +319,8 @@ def test_the_admin_deletes_others_but_not_themselves(world):
     admin, ana = world.user(ADMIN), world.user()
 
     # Invoke method
-    for number in (1, 2):
-        admin.post(f"/admin/usuarios/{number}/borrar")
+    for username in (ADMIN, ANA):
+        admin.post("/admin/usuarios/borrar", username=username)
 
     # Asserts
     assert ana.get("/").url.endswith("/entrar")
@@ -330,7 +336,7 @@ def test_nobody_touches_the_classes_of_another(world, action):
 
     # Invoke method
     luis.post(f"/reservas/{ana.request_id()}/{action}")
-    luis.post("/admin/usuarios/1/borrar")
+    luis.post("/admin/usuarios/borrar", username=ANA)
 
     # Asserts
     assert ana.statuses() == ["booked"]
@@ -343,7 +349,7 @@ def test_the_admin_reads_the_technical_reason_and_the_user_a_simple_one(world):
     admin = world.user(ADMIN)
     ana = world.user()
     ana.ask()
-    world.box.faults[ANA, "book"] = [{"bookState": -12, "errorMssg": "Penalización en curso. Más de 0 reservas"}]
+    world.box.faults[ANA, "book"] = [{"bookState": -12, "errorMssg": "Penalización en curso.<br>Más de 0 reservas"}]
 
     # Invoke method
     world.go_to(OPENS - timedelta(seconds=1))
@@ -351,8 +357,10 @@ def test_the_admin_reads_the_technical_reason_and_the_user_a_simple_one(world):
 
     # Asserts
     assert "AimHarder no te deja reservar porque tienes una penalización" in told
-    assert "reservas (bookState" not in told
-    assert "Penalización en curso. Más de 0 reservas (bookState -12)" in admin.get("/admin/registro").text
+    assert "Más de 0 reservas" not in told
+    log = admin.get("/admin/registro").text
+    assert "Penalización en curso. Más de 0 reservas</small>" in log
+    assert "bookState" not in log
 
 
 def test_the_app_starts_again_with_everything_it_had(world):
@@ -377,7 +385,96 @@ def test_a_rejected_password_does_not_stop_the_others(world):
     world.box.places[PLACE][LUIS] = BOOKED
 
     # Invoke method
+    world.go_to(NEXT_TURN)
     luis.sign_in(LUIS)
 
     # Asserts
     luis.wait_for("booked")
+
+
+@pytest.mark.parametrize("ending", ["sign out", "new password", "delete"])
+def test_a_copied_cookie_does_not_outlive_the_session(world, ending):
+    # Data
+    ana, thief = world.user(), Browser(world)
+    thief.http.cookies.update(ana.http.cookies)
+    before = thief.get("/perfil").url
+
+    # Invoke method
+    if ending == "sign out":
+        ana.post("/salir")
+    elif ending == "delete":
+        ana.post("/perfil/borrar")
+        world.user()
+    else:
+        world.box.passwords[ANA] = "nueva"
+        Browser(world).sign_in(ANA, "nueva")
+    after = thief.get("/perfil")
+
+    # Asserts
+    assert before.endswith("/perfil")
+    assert after.url.endswith("/entrar")
+    assert "Tu sesión se ha cerrado" in after.text
+
+
+def test_the_app_keeps_working_while_aimharder_hangs(world):
+    # Data
+    luis = world.user(LUIS)
+    world.box.faults[ANA, "login"] = [HANG_AFTER] * 4
+    with ThreadPoolExecutor() as people:
+        # Invoke method
+        waiting = [people.submit(Browser(world).sign_in, ANA) for _ in range(4)]
+        wait_until(lambda: world.box.count(ANA, "login") == 4, "all are waiting")
+        page = luis.get("/")
+        another = Browser(world).sign_in(ADMIN)
+        world.box.released.set()
+        [person.result() for person in waiting]
+
+    # Asserts
+    assert page.elapsed < timedelta(seconds=2)
+    assert "Hay demasiada gente a la vez" in another.text
+
+
+def test_guessing_a_password_is_stopped(world):
+    # Data
+    thief = Browser(world)
+
+    # Invoke method
+    codes = [thief.sign_in(ANA, "mala").status_code for _ in range(12)]
+
+    # Asserts
+    assert codes == [401] * 10 + [429] * 2
+    assert world.box.count(ANA, "login") == 10
+
+
+@pytest.mark.parametrize("pieces", [False, True], ids=["whole", "in pieces"])
+def test_a_huge_form_is_rejected(world, pieces):
+    # Data
+    body = b"a" * 1_000_000
+
+    # Invoke method
+    answer = Browser(world).http.post(world.url + "/entrar", data=iter([body]) if pieces else body, timeout=10)
+
+    # Asserts
+    assert answer.status_code == 413
+
+
+def test_the_key_can_be_changed_without_anyone_noticing(world):
+    # Data
+    admin = world.user(ADMIN)
+    [ana] = world.open_with(ANA)
+    old, new = world.environment["PRIMER_KEY"], Fernet.generate_key().decode()
+
+    # Invoke method
+    world.stop()
+    world.environment["PRIMER_KEY"] = f"{new},{old}"
+    world.start()
+    world.go_to(world.now() + timedelta(minutes=2))
+    during = [browser.get("/").url for browser in (admin, ana)]
+    world.stop()
+    world.environment["PRIMER_KEY"] = new
+    world.start()
+
+    # Asserts
+    assert not [url for url in during if "entrar" in url]
+    ana.wait_for("booked")
+    assert "Usuarios</h1>" in admin.get("/admin/").text

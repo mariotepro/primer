@@ -1,13 +1,16 @@
 """Users and requested classes, in SQLite. AimHarder passwords are stored encrypted."""
 
+import hashlib
 import json
+import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 PENDING = "pending"
 BOOKED = "booked"
@@ -19,6 +22,11 @@ DOWNLOADED = "downloaded"
 PENALTY_LASTS = timedelta(days=2)
 LOG_KEPT = timedelta(days=30)
 LOG_SHOWN = 200
+# So that whoever tries to sign in all the time does not fill the disk.
+MAX_ACCESSES = 10_000
+# A session ends when it has not been used for a while, and in any case after a year.
+SESSION_UNUSED = timedelta(days=90)
+SESSION_LASTS = timedelta(days=365)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -60,6 +68,20 @@ CREATE TABLE IF NOT EXISTS answers (
     times INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (username, action, sent, answer)
 );
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    username TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    last_seen TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accesses (
+    id INTEGER PRIMARY KEY,
+    happened_at TEXT NOT NULL,
+    event TEXT NOT NULL,
+    username TEXT NOT NULL,
+    address TEXT NOT NULL,
+    affected TEXT
+);
 """
 
 # Columns added after the first version, for the databases that already exist.
@@ -70,6 +92,8 @@ NEW_COLUMNS = {
     ("users", "penalty_ends"): "ALTER TABLE users ADD COLUMN penalty_ends TEXT",
     ("requests", "retry_at"): "ALTER TABLE requests ADD COLUMN retry_at TEXT",
     ("requests", "imported"): "ALTER TABLE requests ADD COLUMN imported INTEGER NOT NULL DEFAULT 0",
+    # Until when the cookies from before version 1.18, which had no session here, are valid. Later, this can go.
+    ("users", "old_cookies_until"): "ALTER TABLE users ADD COLUMN old_cookies_until TEXT DEFAULT '2027-02-01'",
     ("requests", "unseen"): "ALTER TABLE requests ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0",
 }
 
@@ -110,24 +134,52 @@ def with_dates(row: dict) -> dict:
     }
 
 
+def token_hash(token: str) -> str:
+    """Return what is stored of a session token, so that a copy of the database does not open any session."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def close_sessions(db: sqlite3.Connection, username: str) -> None:
+    """Close every session of a user, also those of the old cookies."""
+    db.execute("DELETE FROM sessions WHERE username = ?", (username,))
+    db.execute("UPDATE users SET old_cookies_until = NULL WHERE username = ?", (username,))
+
+
 class Store:
     """Access to the database."""
 
     def __init__(self, path: str, key: str, admin: str):
-        """Create the tables if needed. The admin's requests always come first."""
+        """Create the tables if needed. The admin's requests always come first.
+
+        To change the key, the new one is followed by a comma and the old one.
+        """
         self.path = path
-        self.fernet = Fernet(key)
+        # It has the passwords, so only the app may read it. SQLite does the same with its temporary files.
+        Path(path).touch(mode=0o600)
+        Path(path).chmod(0o600)
+        self.fernet = MultiFernet([Fernet(one) for one in key.split(",")])
         self.admin = admin.strip().lower()
         with self._transaction() as db:
             db.executescript(SCHEMA)
             for column, statement in NEW_COLUMNS.items():
                 if not db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", column).fetchone():
                     db.execute(statement)
+            self._use_newest_key(db)
             # Every page needs all the days, so they are also kept in memory. Only this process changes them.
             self.schedules = {
                 row["day"]: (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"]))
                 for row in db.execute("SELECT * FROM schedule")
             }
+
+    def _use_newest_key(self, db: sqlite3.Connection) -> None:
+        """Encrypt the passwords again with the first key, so that the others can be removed."""
+        for user in db.execute("SELECT id, password FROM users").fetchall():
+            try:
+                renewed = self.fernet.rotate(user["password"])
+            except InvalidToken:
+                # None of the keys is theirs: they will be asked for their password.
+                continue
+            db.execute("UPDATE users SET password = ? WHERE id = ?", (renewed, user["id"]))
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -141,15 +193,73 @@ class Store:
             db.close()
 
     def save_user(self, username: str, password: str) -> int:
-        """Create the user or update their password, and return their id."""
+        """Create the user or update their password, and return their id. A new password closes their sessions."""
+        username = username.strip().lower()
         encrypted_password = self.fernet.encrypt(password.encode())
+        known = self.user(username)
         with self._transaction() as db:
+            if known and not self._is_password(known["password"], password):
+                close_sessions(db, username)
             row = db.execute(
-                "INSERT INTO users (username, password) VALUES (?, ?) "
+                "INSERT INTO users (username, password, old_cookies_until) VALUES (?, ?, NULL) "
                 "ON CONFLICT (username) DO UPDATE SET password = excluded.password RETURNING id",
-                (username.strip().lower(), encrypted_password),
+                (username, encrypted_password),
             ).fetchone()
         return row["id"]
+
+    def _is_password(self, encrypted_password: bytes, password: str) -> bool:
+        """Tell whether a stored password is the given one. If the key has changed, nobody can tell."""
+        try:
+            return self.fernet.decrypt(encrypted_password) == password.encode()
+        except InvalidToken:
+            return False
+
+    def open_session(self, username: str, now: datetime) -> str:
+        """Open a session and return its token, which is not stored. The sessions that have ended are deleted."""
+        token = secrets.token_urlsafe(32)
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM sessions WHERE last_seen <= ? OR created_at <= ?",
+                ((now - SESSION_UNUSED).isoformat(), (now - SESSION_LASTS).isoformat()),
+            )
+            db.execute(
+                "INSERT INTO sessions (token_hash, username, created_at, last_seen) VALUES (?, ?, ?, ?)",
+                (token_hash(token), username, now.isoformat(), now.isoformat()),
+            )
+        return token
+
+    def accepts_old_cookie(self, username: str, now: datetime) -> bool:
+        """Tell whether a cookie from before version 1.18 is still valid for a user."""
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT 1 FROM users WHERE username = ? AND old_cookies_until > ? AND NOT blocked",
+                (username, now.isoformat()),
+            ).fetchone()
+        return row is not None
+
+    def session_user(self, username: str, token: str, now: datetime) -> sqlite3.Row | None:
+        """Return the user of an open session, with when it was last used, or None if it is not open."""
+        with self._transaction() as db:
+            return db.execute(
+                "SELECT u.*, s.last_seen AS session_seen FROM users u JOIN sessions s ON s.username = u.username "
+                "WHERE u.username = ? AND NOT u.blocked AND s.token_hash = ? AND s.last_seen > ? AND s.created_at > ?",
+                (
+                    username,
+                    token_hash(token),
+                    (now - SESSION_UNUSED).isoformat(),
+                    (now - SESSION_LASTS).isoformat(),
+                ),
+            ).fetchone()
+
+    def close_session(self, token: str) -> None:
+        """Close a session, so that its cookie is no longer valid even if someone has copied it."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE users SET old_cookies_until = NULL "
+                "WHERE username = (SELECT username FROM sessions WHERE token_hash = ?)",
+                (token_hash(token),),
+            )
+            db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 
     def user(self, username: str) -> sqlite3.Row | None:
         """Return a user, or None if they do not exist. Ids are not used here: SQLite reuses those of deleted users."""
@@ -162,10 +272,12 @@ class Store:
             rows = db.execute("SELECT * FROM users ORDER BY username = ? DESC, id", (self.admin,)).fetchall()
         return [dict(row) for row in rows]
 
-    def record_visit(self, user_id: int, seen_at: datetime) -> None:
-        """Record when the user last used the website."""
+    def record_visit(self, user_id: int, token: str, seen_at: datetime) -> None:
+        """Record when the user, and their session, last used the website."""
         with self._transaction() as db:
-            db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (seen_at.isoformat(), user_id))
+            moment = seen_at.isoformat()
+            db.execute("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (moment, token_hash(token)))
+            db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (moment, user_id))
 
     def rename_user(self, user_id: int, name: str) -> None:
         """Change the name shown for a user. With an empty one, their email is shown."""
@@ -173,12 +285,17 @@ class Store:
             db.execute("UPDATE users SET name = ? WHERE id = ?", (name, user_id))
 
     def set_blocked(self, user_id: int, blocked: bool) -> None:
-        """Block or unblock a user, who keeps their requests. The admin cannot be blocked."""
+        """Block or unblock a user, who keeps their requests but not their sessions. The admin cannot be blocked."""
         with self._transaction() as db:
-            db.execute("UPDATE users SET blocked = ? WHERE id = ? AND username != ?", (blocked, user_id, self.admin))
+            changed = db.execute(
+                "UPDATE users SET blocked = ? WHERE id = ? AND username != ? RETURNING username",
+                (blocked, user_id, self.admin),
+            ).fetchone()
+            if changed and blocked:
+                close_sessions(db, changed["username"])
 
     def delete_user(self, user_id: int) -> None:
-        """Delete a user, their requests, their part of the log and the answers they got. The admin cannot be deleted."""
+        """Delete a user and everything about them. The admin cannot be deleted."""
         with self._transaction() as db:
             deleted = db.execute(
                 "DELETE FROM users WHERE id = ? AND username != ? RETURNING username", (user_id, self.admin)
@@ -186,6 +303,8 @@ class Store:
             if deleted:
                 db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM answers WHERE username = ?", (deleted["username"],))
+                db.execute("DELETE FROM accesses WHERE ? IN (username, affected)", (deleted["username"],))
+                close_sessions(db, deleted["username"])
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
@@ -372,6 +491,31 @@ class Store:
                 "SELECT ?, username, ?, ?, ?, ? FROM users WHERE username = ?",
                 (happened_at.isoformat(), *values, username),
             )
+
+    def log_access(
+        self, happened_at: datetime, event: str, username: str, address: str, affected: str | None = None
+    ) -> None:
+        """Record who signs in, or tries to, and what the admin does to the affected user.
+
+        Nothing is kept about who is not a user.
+        """
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM accesses WHERE happened_at < ? "
+                "OR id <= (SELECT id FROM accesses ORDER BY id DESC LIMIT 1 OFFSET ?)",
+                ((happened_at - LOG_KEPT).isoformat(), MAX_ACCESSES - 1),
+            )
+            db.execute(
+                "INSERT INTO accesses (happened_at, event, username, address, affected) "
+                "SELECT ?, ?, username, ?, ? FROM users WHERE username = ?",
+                (happened_at.isoformat(), event, address, affected, username),
+            )
+
+    def accesses(self) -> list[dict]:
+        """Return the latest accesses, the newest first."""
+        with self._transaction() as db:
+            rows = db.execute("SELECT * FROM accesses ORDER BY id DESC LIMIT ?", (LOG_SHOWN,)).fetchall()
+        return [{**row, "happened_at": datetime.fromisoformat(row["happened_at"])} for row in rows]
 
     def save_answer(self, username: str, answered_at: datetime, action: str, sent: str, answer: str) -> None:
         """Keep what AimHarder answers to a user. The same answer again is only counted, as there may be thousands."""

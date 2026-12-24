@@ -27,7 +27,7 @@ flowchart LR
 |---|---|---|
 | Web | Enseña el horario y las clases, guarda lo que se pide y cancela plazas | Cuando alguien la usa |
 | Reservador | Pide las plazas | Mira cada segundo si hay alguna clase a punto de abrirse |
-| Vigilante | Lee el horario de los próximos días y las plazas de cada usuario | Cada 30 minutos de 6:30 a 21:00. También al arrancar, al entrar alguien, tras reservar y tras cancelar |
+| Vigilante | Lee el horario de los próximos días y las plazas de cada usuario | A todos, cada 30 minutos de 6:30 a 21:00 y al arrancar. Solo a quien haga falta, al entrar, tras reservar y tras cancelar |
 | Cliente de AimHarder | Es lo único que habla con AimHarder. Comprueba que cada respuesta tenga lo esperado | Cuando lo usan las otras tres |
 | Base de datos | Guarda usuarios, clases pedidas, horario y registro. Las contraseñas van cifradas | Siempre |
 
@@ -68,7 +68,7 @@ flowchart TD
 
 - **Esperas:** 2 segundos entre intentos. Pasan a 30 segundos si la clase sigue sin abrirse a los 10 minutos, o si todos los que quedan llevan 5 errores seguidos.
 - **Contraseña rechazada:** se prueba 3 veces, cada 10 segundos. Mientras tanto van los demás. A la tercera, la clase queda como no reservada.
-- **Varias clases a la vez:** cada una va por su lado, hasta 8 al mismo tiempo.
+- **Varias clases a la vez:** cada una va por su lado, así que una que falla no retrasa a las demás.
 
 ## Los estados de una clase
 
@@ -100,7 +100,7 @@ Si una plaza que se consiguió fuera de Prímer desaparece de AimHarder, se quit
 
 ```mermaid
 flowchart TD
-    A["Le toca leer"] --> B["Entra con cada usuario que no esté bloqueado,<br>primero el administrador"]
+    A["Le toca leer"] --> B["Entra con cada usuario al que le toca y no está bloqueado,<br>primero el administrador"]
     B --> C{"¿AimHarder acepta<br>la contraseña?"}
     C -->|No| D["La web le pedirá que vuelva a entrar"]
     C -->|Sí| E["Lee hoy y los 15 días siguientes"]
@@ -113,6 +113,43 @@ flowchart TD
     D --> J
     J --> K["Al final, avisa de las clases programadas<br>que se han anulado o han cambiado de hora"]
 ```
+
+## Sesiones y límites
+
+Cada vez que alguien entra se abre una sesión. La base de datos guarda un resumen de su código, no el código, así que una copia de la base de datos no sirve para entrar.
+
+| La sesión se cierra | Cuáles |
+|---|---|
+| Al pulsar «Cerrar sesión» | La de ese dispositivo |
+| Al entrar con una contraseña distinta de la guardada | Todas las anteriores de esa cuenta |
+| Al bloquear o borrar la cuenta | Todas las de esa cuenta |
+| A los 90 días sin usarla, o al año de abrirla | Esa |
+
+Las sesiones abiertas antes de la versión 1.18 siguen valiendo: la primera vez que se usan, se cambian por una de estas. Las que no se usen antes del 1 de febrero de 2027 se cierran.
+
+La cookie se llama `__Host-primer`. Hasta la versión 1.18 se llamaba `session`; quien la tenga recibe la nueva sin volver a entrar.
+
+### Registro de accesos
+
+La tabla `accesses` guarda 30 días, y como mucho 10.000 anotaciones, quién entra, los intentos fallidos y lo que hace el administrador con los usuarios, con la dirección de internet. El administrador lo ve en el registro de actividad. De las cuentas que no están en Prímer no se guarda nada.
+
+### Lo que se le dice al navegador
+
+Cada respuesta lleva cabeceras para que el navegador solo cargue lo que viene de Prímer, use siempre HTTPS, no abra la app dentro de otra web y no guarde copia de las páginas.
+
+### Límites
+
+Para que nadie deje a los demás sin la app:
+
+| Límite | Cuánto |
+|---|---|
+| Intentos de entrar en una cuenta | 10 cada 15 minutos |
+| Intentos de entrar desde una dirección de internet | 30 cada 15 minutos |
+| Clases pedidas por un usuario | 100 cada 15 minutos, y 30 programadas a la vez |
+| Personas esperando a AimHarder desde la web | 4 a la vez. Las demás páginas siguen funcionando |
+| Tamaño de lo que se envía a la web | 64 KB |
+
+Los intentos se cuentan en memoria y se olvidan al reiniciar. La dirección es la que anota el proxy; si no es de internet, su límite no se aplica, porque sería el mismo para todos.
 
 ## Las respuestas de AimHarder
 
@@ -139,6 +176,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 | Administrador | Reservar antes que nadie | Su petición va siempre primero | Tras 5 errores seguidos, o mientras se rechaza su contraseña, pasan los demás |
 | Administrador | Ver y gestionar usuarios | Los bloquea, desbloquea o borra | No puede bloquearse ni borrarse a sí mismo |
 | Administrador | Saber por qué falló algo | El registro de actividad guarda el motivo técnico de los últimos 30 días | |
+| Administrador | Saber quién entra o lo intenta | El registro de actividad tiene los accesos de los últimos 30 días | Si no se puede anotar, se entra igual |
 | Prímer | Seguir tras un corte | Al arrancar, mira si las plazas pendientes ya existen antes de pedirlas | |
 
 Cada caso tiene sus pruebas en `tests/functional`.

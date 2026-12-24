@@ -25,6 +25,8 @@ def without_https(*args):
     """Create the website so that its cookie also works without HTTPS."""
     app = create_app(*args)
     app.config["SESSION_COOKIE_SECURE"] = False
+    # Browsers only accept the prefix of the real name with HTTPS.
+    app.config["SESSION_COOKIE_NAME"] = "primer"
     return app
 
 
@@ -39,5 +41,5 @@ watcher.SETTLE_SECONDS = 0.1
 create_app, web.create_app = web.create_app, without_https
 listener = socket.socket(fileno=int(os.environ["TEST_SOCKET"]))
 serve = web.waitress.serve
-web.waitress.serve = lambda app, port: serve(app, sockets=[listener])
+web.waitress.serve = lambda app, port, **options: serve(app, sockets=[listener], **options)
 web.main()

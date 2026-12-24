@@ -3,12 +3,14 @@
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
 
 from conftest import ADMIN, box_class, set_status
-from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENALTY_LASTS, PENDING, Store
+from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENALTY_LASTS, PENDING, SESSION_UNUSED, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
 CLASS_ID = 10
@@ -350,3 +352,82 @@ def test_requests_stop_waiting_when_the_penalty_ends_or_the_user_asks_again(stor
         # Asserts
         assert waiting == []
         assert store.pending(until=STARTS, now=detected) == [request]
+
+
+def test_sessions_are_not_stored_as_they_are_and_are_deleted_when_they_end(store):
+    # Data
+    opened = datetime(2027, 1, 4, 12, 0)
+    store.save_user("ana", "buena")
+
+    # Invoke method
+    token = store.open_session("ana", opened)
+    with store._transaction() as db:
+        stored = [tuple(row) for row in db.execute("SELECT * FROM sessions")]
+    store.open_session("ana", opened + SESSION_UNUSED)
+    with store._transaction() as db:
+        [(left,)] = db.execute("SELECT count(*) FROM sessions").fetchall()
+
+    # Asserts
+    assert token not in str(stored)
+    assert left == 1
+
+
+def test_a_new_encryption_key_closes_the_sessions_at_the_next_sign_in(store):
+    # Data
+    now = datetime(2027, 1, 4, 12, 0)
+    store.save_user("ana", "buena")
+    token = store.open_session("ana", now)
+    store.fernet = Fernet(Fernet.generate_key())
+
+    # Invoke method
+    store.save_user("ana", "buena")
+
+    # Asserts
+    assert store.session_user("ana", token, now) is None
+
+
+def test_changing_the_key_encrypts_everything_with_the_new_one(tmp_path):
+    # Data
+    path = str(tmp_path / "keys.db")
+    old, new, lost = (Fernet.generate_key().decode() for _ in range(3))
+    first = Store(path, old, admin=ADMIN)
+    first.save_user(ADMIN, "buena")
+    first.save_user("ana@box.es", "buena")
+    Store(path, lost, admin=ADMIN).save_user("luis@box.es", "otra")
+
+    # Invoke method
+    Store(path, f"{new},{old}", admin=ADMIN)
+    after = Store(path, new, admin=ADMIN)
+
+    # Asserts
+    assert after.fernet.decrypt(after.user("ana@box.es")["password"]) == b"buena"
+    # The password of who was saved with an unknown key is not touched.
+    assert Fernet(lost).decrypt(after.user("luis@box.es")["password"]) == b"otra"
+
+
+def test_only_the_app_can_read_the_database(store):
+    # Invoke method
+    mode = Path(store.path).stat().st_mode & 0o777
+
+    # Asserts
+    assert mode == 0o600
+
+
+def test_old_accesses_and_those_that_do_not_fit_are_deleted(store):
+    # Data
+    now = datetime(2027, 1, 4)
+    store.save_user(ADMIN, "buena")
+    ana = store.save_user("ana@box.es", "buena")
+    store.log_access(now - LOG_KEPT - timedelta(seconds=1), "rejected", ADMIN, "1.1.1.1")
+
+    # Mock methods
+    with patch("store.MAX_ACCESSES", 3):
+        # Invoke method
+        for number in range(6):
+            # Those of a deleted user leave gaps in the numbers.
+            store.log_access(now, "rejected", "ana@box.es" if number == 4 else ADMIN, f"8.8.8.{number}")
+            if number == 4:
+                store.delete_user(ana)
+
+    # Asserts
+    assert [item["address"] for item in store.accesses()] == ["8.8.8.5", "8.8.8.3", "8.8.8.2"]

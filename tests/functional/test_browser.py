@@ -14,13 +14,20 @@ PHONE = {"width": 390, "height": 844}
 
 
 @pytest.fixture
-def page(world):
+def errors():
+    """What has gone wrong in the page."""
+    return []
+
+
+@pytest.fixture
+def page(world, errors):
     """Page of a phone, signed in, on the day of the classes."""
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.environ.get("TEST_CHROMIUM"))
         new_page = browser.new_page(viewport=PHONE, has_touch=True, base_url=world.url)
-        errors = []
         new_page.on("pageerror", errors.append)
+        # Also what the browser blocks because of the headers of the app.
+        new_page.on("console", lambda text: errors.append(text.text) if "Content Security" in text.text else None)
         new_page.goto("/entrar")
         new_page.get_by_label("Correo de AimHarder").fill(ANA)
         new_page.get_by_label("Contraseña de AimHarder").fill(PASSWORD)
@@ -159,3 +166,29 @@ def test_the_menu_opens_and_closes(world, page):
     # Asserts
     expect(page.get_by_role("heading", name="Mis clases")).to_be_visible()
     expect(menu).to_be_hidden()
+
+
+def test_the_browser_loads_the_app_but_nothing_else(world, page, errors):
+    # Data
+    ask(page)
+
+    # Invoke method
+    color = wod(page).evaluate("place => getComputedStyle(place).borderLeftColor")
+    styles = page.evaluate("document.styleSheets.length")
+    blocked = page.evaluate(
+        """() => new Promise((resolve) => {
+            document.addEventListener("securitypolicyviolation", (event) => resolve(event.violatedDirective));
+            const script = document.createElement("script");
+            script.textContent = "window.isAttacked = true";
+            document.body.append(script);
+        })"""
+    )
+
+    # Asserts
+    assert color == "rgb(32, 128, 223)"
+    assert styles == 1
+    assert blocked == "script-src-elem"
+    assert not page.evaluate("window.isAttacked")
+    # The only one is that of the attack.
+    assert len(errors) == 1
+    errors.clear()
