@@ -13,7 +13,7 @@ import requests
 from cryptography.fernet import InvalidToken
 
 import aimharder
-from aimharder import AimHarder, LoginError, Recorder, SessionExpired, explain, quote
+from aimharder import AimHarder, LoginError, Recorder, SessionExpired, explain, plain, quote
 from store import BOOKED, FAILED, PENDING, WAITLISTED, Request, Store
 
 BOX_TIMEZONE = ZoneInfo("Europe/Madrid")
@@ -237,7 +237,7 @@ class Booker:
             if not reason:
                 # It may be a passing failure, so the class is not given up.
                 raise ConnectionError(f"Respuesta desconocida: {code}")
-            self._reject(request, reason, f"{message or reason} (bookState {code})")
+            self._reject(request, reason, plain(message or reason))
         return True
 
     def _reject(self, request: Request, reason: str, technical: str) -> None:

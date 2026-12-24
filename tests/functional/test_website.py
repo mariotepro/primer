@@ -349,7 +349,7 @@ def test_the_admin_reads_the_technical_reason_and_the_user_a_simple_one(world):
     admin = world.user(ADMIN)
     ana = world.user()
     ana.ask()
-    world.box.faults[ANA, "book"] = [{"bookState": -12, "errorMssg": "Penalización en curso. Más de 0 reservas"}]
+    world.box.faults[ANA, "book"] = [{"bookState": -12, "errorMssg": "Penalización en curso.<br>Más de 0 reservas"}]
 
     # Invoke method
     world.go_to(OPENS - timedelta(seconds=1))
@@ -357,8 +357,10 @@ def test_the_admin_reads_the_technical_reason_and_the_user_a_simple_one(world):
 
     # Asserts
     assert "AimHarder no te deja reservar porque tienes una penalización" in told
-    assert "reservas (bookState" not in told
-    assert "Penalización en curso. Más de 0 reservas (bookState -12)" in admin.get("/admin/registro").text
+    assert "Más de 0 reservas" not in told
+    log = admin.get("/admin/registro").text
+    assert "Penalización en curso. Más de 0 reservas</small>" in log
+    assert "bookState" not in log
 
 
 def test_the_app_starts_again_with_everything_it_had(world):

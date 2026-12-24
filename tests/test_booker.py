@@ -379,9 +379,13 @@ def test_a_place_got_before_restarting_is_not_booked_again(store, box):
         (
             {"bookState": FULL},
             "La clase está llena y su lista de espera también. Elige otra clase",
-            "La clase está llena y su lista de espera también. Elige otra clase (bookState -1)",
+            "La clase está llena y su lista de espera también. Elige otra clase",
         ),
-        ({"bookState": -12, "errorMssg": "Penalización"}, PENALIZED, "Penalización (bookState -12)"),
+        (
+            {"bookState": -12, "errorMssg": "Penalización.<br>No puedes<BR />reservar"},
+            PENALIZED,
+            "Penalización. No puedes reservar",
+        ),
     ],
 )
 def test_the_user_reads_simple_words_and_the_admin_the_technical_reason(store, box, answer, simple, technical):

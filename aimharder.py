@@ -1,6 +1,7 @@
 """Minimal AimHarder client: sign in, read the schedule, book and cancel."""
 
 import logging
+import re
 import secrets
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -65,9 +66,14 @@ def explain(error: Exception) -> str:
     return str(error)
 
 
+def plain(message: str) -> str:
+    """Return a text of AimHarder without its line breaks and other HTML tags, which would be read as they are."""
+    return " ".join(re.sub("<[^>]*>", " ", message).split())
+
+
 def quote(message: str | None) -> str:
     """Show the user a text written by AimHarder, making clear that it is not ours. It is empty if there is none."""
-    return f"AimHarder dice: «{message.replace('<br>', ' ')}»" if message else ""
+    return f"AimHarder dice: «{plain(message)}»" if message else ""
 
 
 def start_time(item: dict, day: date) -> datetime:
