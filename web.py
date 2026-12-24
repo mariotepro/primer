@@ -83,7 +83,7 @@ NOT_CANCELLED = {
 }
 BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administrador."
 WRONG_SIGN_IN = "El correo o la contraseña no son correctos. Revísalos y vuelve a probar."
-UNUSABLE_PASSWORD = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
+CANNOT_SIGN_IN = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
 # Titles of the notice when all its classes were lost for the same reason.
 LOST_TITLES = {LOST: "Has perdido tu plaza en", LOST_WAITING: "Has perdido tu sitio en la lista de espera de"}
 
@@ -420,7 +420,7 @@ def cancel_place(request_id: int) -> str | Response:
     except LoginError:
         LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
         LOGGER.debug(STACK_TRACE, exc_info=True)
-        flash(UNUSABLE_PASSWORD)
+        flash(CANNOT_SIGN_IN)
         return go_back()
     # The place may have changed since it was read, and AimHarder needs its own number of the booking.
     classes = client.classes(place["starts_at"].date())
