@@ -29,7 +29,7 @@ from flask_wtf.csrf import CSRFError
 from werkzeug.wrappers import Response
 
 from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, start_time
-from booker import OPENS_BEFORE, Booker, box_now
+from booker import OPENS_BEFORE, Booker, box_now, recorder
 from booker import sign_in as open_session
 from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
 from watcher import DAYS_AHEAD, Watcher, place_status
@@ -233,14 +233,14 @@ def submit_sign_in() -> Response | tuple[str, int]:
     """Check the credentials with AimHarder and create or update the user."""
     # AimHarder has to check the same name that identifies the user here, or one could pass for another.
     username, password = request.form["username"].strip().lower(), request.form["password"]
+    store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
-        AimHarder(username, password)
+        AimHarder(username, password, recorder(store, username))
     except LoginError as error:
         LOGGER.warning("Sign-in rejected")
         LOGGER.debug(STACK_TRACE, exc_info=True)
         flash(str(error))
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.unauthorized
-    store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     user = store.user(username)
     if user and user["blocked"]:
         LOGGER.warning("User %s is blocked and tried to sign in", user["id"])

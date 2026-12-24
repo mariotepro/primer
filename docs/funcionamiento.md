@@ -114,6 +114,14 @@ flowchart TD
     J --> K["Al final, avisa de las clases programadas<br>que se han anulado o han cambiado de hora"]
 ```
 
+## Las respuestas de AimHarder
+
+La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva y cancelación, y cualquier error al entrar o al leer el horario. Sirve para estudiar respuestas nuevas y preparar la app para ellas.
+
+- Si la misma respuesta se repite, solo se cuenta cuántas veces y cuándo fueron la primera y la última.
+- El horario que llega bien no se guarda. De los accesos solo queda el tipo de error y su código, nunca la contraseña ni la sesión.
+- No caduca. Se borra con la cuenta.
+
 ## Casos de uso
 
 | Quién | Qué quiere | Qué pasa | Si algo va mal |

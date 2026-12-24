@@ -250,7 +250,7 @@ def test_a_password_changed_meanwhile_is_not_rejected(store, aimharder):
     watcher = Watcher(store)
 
     # Mock methods
-    def reject_old_password(username, _):
+    def reject_old_password(username, *_):
         store.save_user(username, "nueva")
         raise LoginError
 

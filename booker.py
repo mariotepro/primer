@@ -13,7 +13,7 @@ import requests
 from cryptography.fernet import InvalidToken
 
 import aimharder
-from aimharder import AimHarder, LoginError, SessionExpired, explain
+from aimharder import AimHarder, LoginError, Recorder, SessionExpired, explain
 from store import BOOKED, FAILED, PENDING, WAITLISTED, Request, Store
 
 BOX_TIMEZONE = ZoneInfo("Europe/Madrid")
@@ -59,13 +59,27 @@ def box_now() -> datetime:
     return datetime.now(BOX_TIMEZONE).replace(tzinfo=None)
 
 
+def recorder(store: Store, username: str) -> Recorder:
+    """Return how to save the answers to a user. It never fails, as a booking matters more than its record."""
+
+    def record(action: str, sent: str, answer: str) -> None:
+        """Save an answer."""
+        try:
+            store.save_answer(username, box_now(), action, sent, answer)
+        except sqlite3.Error as error:
+            LOGGER.warning("Could not save an answer: %s", error)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+
+    return record
+
+
 def sign_in(store: Store, username: str, encrypted_password: bytes) -> AimHarder:
     """Open a session with the stored password, raising LoginError if it no longer works."""
     try:
         password = store.fernet.decrypt(encrypted_password).decode()
     except InvalidToken:
         raise LoginError("La clave de cifrado ha cambiado: vuelve a entrar") from None
-    return AimHarder(username, password)
+    return AimHarder(username, password, recorder(store, username))
 
 
 @dataclass

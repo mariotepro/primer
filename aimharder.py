@@ -2,6 +2,8 @@
 
 import logging
 import secrets
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime
 from operator import itemgetter
 
@@ -11,6 +13,8 @@ LOGIN_URL = "https://aimharder.com"
 BOX_URL = "https://themonkeybox.aimharder.com"
 BOX_ID = 9824
 TIMEOUT = 15
+# Enough for any answer to a booking. A whole web page is not worth keeping.
+MAX_RECORDED = 2000
 DAY_FORMAT = "%Y%m%d"
 POST = "POST"
 
@@ -37,6 +41,9 @@ CLASS_FIELDS = (
     "bookState",
     "cancelledId",
 )
+
+# Receives what was done, with which class or day, and what AimHarder answered.
+Recorder = Callable[[str, str, str], None]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -67,13 +74,28 @@ def start_time(item: dict, day: date) -> datetime:
 class AimHarder:
     """Signed-in session of one user."""
 
-    def __init__(self, username: str, password: str):
+    def __init__(self, username: str, password: str, record: Recorder):
         """Sign in, raising LoginError if the credentials are wrong."""
+        self.record = record
+        self.answer = ""
         self.http = requests.Session()
         self.http.headers["X-Requested-With"] = "XMLHttpRequest"
         fingerprint = secrets.token_hex(25)
-        token = self._request_token(username, password, fingerprint)
-        self._open_session(token, fingerprint)
+        with self._recording("login", only_errors=True):
+            token = self._request_token(username, password, fingerprint)
+            self._open_session(token, fingerprint)
+
+    @contextmanager
+    def _recording(self, action: str, sent: str = "", only_errors: bool = False) -> Iterator[None]:
+        """Record the answer to a call, to study later how AimHarder behaves."""
+        self.answer = "no answer"
+        try:
+            yield
+        except Exception as error:
+            self.record(action, sent, f"{type(error).__name__}: {self.answer}")
+            raise
+        if not only_errors:
+            self.record(action, sent, self.answer)
 
     def _request_token(self, username: str, password: str, fingerprint: str) -> str:
         """Exchange the credentials for the token that opens the session."""
@@ -82,6 +104,8 @@ class AimHarder:
             json={"username": username, "password": password, "fingerprint": fingerprint, "iniframe": 0},
             timeout=TIMEOUT,
         )
+        # The text is left out because it may carry the token.
+        self.answer = str(response.status_code)
         if response.status_code == requests.codes.unauthorized:
             raise LoginError("Usuario o contraseña incorrectos")
         response.raise_for_status()
@@ -100,6 +124,7 @@ class AimHarder:
             )
         except requests.RequestException:
             raise ConnectionError("AimHarder no responde al abrir la sesión") from None
+        self.answer = str(response.status_code)
         if not response.ok:
             raise ConnectionError(f"AimHarder no ha abierto la sesión ({response.status_code})")
         LOGGER.debug("Session opened")
@@ -107,23 +132,26 @@ class AimHarder:
     def classes(self, day: date) -> list[dict]:
         """Return the classes of a day. A class id is a weekly slot, so it only identifies a class with its day."""
         params = {"day": day.strftime(DAY_FORMAT), "box": BOX_ID}
-        answer = self._request("GET", "bookings", params=params)
-        try:
-            classes = answer["bookings"]
-            for item in classes:
-                itemgetter(*CLASS_FIELDS)(item)
-                start_time(item, day)
-        except (KeyError, TypeError, ValueError):
-            raise ConnectionError("AimHarder ha cambiado la respuesta del horario") from None
+        with self._recording("classes", params["day"], only_errors=True):
+            answer = self._request("GET", "bookings", params=params)
+            try:
+                classes = answer["bookings"]
+                for item in classes:
+                    itemgetter(*CLASS_FIELDS)(item)
+                    start_time(item, day)
+            except (KeyError, TypeError, ValueError):
+                raise ConnectionError("AimHarder ha cambiado la respuesta del horario") from None
         return classes
 
     def book(self, class_id: int, day: date) -> dict:
         """Ask for a place and return the answer, whose bookState tells the result."""
         # insist=0: when the plan is used up, AimHarder warns instead of charging the class separately.
         data = {"id": class_id, "day": day.strftime(DAY_FORMAT), "insist": 0, "familyId": ""}
-        answer = self._request(POST, "book", data=data)
-        if not isinstance(answer.get("bookState"), int | None) or not isinstance(answer.get("errorMssg"), str | None):
-            raise ConnectionError("AimHarder ha cambiado la respuesta de la reserva")
+        with self._recording("book", f"{class_id} {data['day']}"):
+            answer = self._request(POST, "book", data=data)
+            state, message = answer.get("bookState"), answer.get("errorMssg")
+            if not isinstance(state, int | None) or not isinstance(message, str | None):
+                raise ConnectionError("AimHarder ha cambiado la respuesta de la reserva")
         return answer
 
     def cancel(self, booking_id: int, accept_loss: bool) -> dict:
@@ -132,11 +160,13 @@ class AimHarder:
         When it is too late to cancel for free, AimHarder only does it if the loss of the credit is accepted.
         """
         data = {"id": booking_id, "late": int(accept_loss), "familyId": ""}
-        return self._request(POST, "cancelBook", data=data)
+        with self._recording("cancel", f"{booking_id} {data['late']}"):
+            return self._request(POST, "cancelBook", data=data)
 
     def _request(self, method: str, action: str, **kwargs) -> dict:
         """Call the box API, raising SessionExpired when AimHarder reports it inside a 200 answer."""
         response = self.http.request(method, f"{BOX_URL}/api/{action}", timeout=TIMEOUT, **kwargs)
+        self.answer = f"{response.status_code} {response.text[:MAX_RECORDED]}"
         response.raise_for_status()
         result = response.json()
         if not isinstance(result, dict):

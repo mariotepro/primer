@@ -154,6 +154,26 @@ def test_failures_are_unseen_until_the_user_reads_them_or_asks_again(store):
     assert store.unseen_failures(luis) == []
 
 
+def test_equal_answers_are_counted_and_deleted_with_the_user(store):
+    # Data
+    user_id = store.save_user("ana", PASSWORD)
+    later = STARTS + timedelta(seconds=2)
+
+    # Invoke method
+    for username, moment, answer in (("ana", STARTS, "a"), ("ana", later, "a"), ("ana", later, "b"), ("x", later, "a")):
+        store.save_answer(username, moment, "book", "7 20270107", answer)
+    with store._transaction() as db:
+        saved = [tuple(row) for row in db.execute("SELECT username, answer, first_at, last_at, times FROM answers")]
+    store.delete_user(user_id)
+    with store._transaction() as db:
+        left = db.execute("SELECT count(*) FROM answers").fetchone()[0]
+
+    # Asserts
+    first, last = STARTS.isoformat(), later.isoformat()
+    assert saved == [("ana", "a", first, last, 2), ("ana", "b", last, last, 1)]
+    assert left == 0
+
+
 def test_databases_of_the_first_version_are_updated(tmp_path):
     # Data
     path = str(tmp_path / "old.db")

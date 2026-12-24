@@ -35,7 +35,7 @@ class FakeBox:
         """Move the clock forward."""
         self.time += timedelta(seconds=seconds)
 
-    def sign_in(self, username, password):
+    def sign_in(self, username, password, _):
         """Return a mocked client of this box."""
         if self.sign_in_errors:
             raise self.sign_in_errors.pop(0)
@@ -377,7 +377,11 @@ def test_a_place_got_before_restarting_is_not_booked_again(store, box):
 @pytest.mark.parametrize(
     ("answer", "simple", "technical"),
     [
-        ({"bookState": FULL}, "La clase y su lista de espera están llenas", "La clase y su lista de espera están llenas (bookState -1)"),
+        (
+            {"bookState": FULL},
+            "La clase y su lista de espera están llenas",
+            "La clase y su lista de espera están llenas (bookState -1)",
+        ),
         ({"bookState": -12, "errorMssg": "Penalización"}, PENALIZED, "Penalización (bookState -12)"),
     ],
 )
@@ -539,6 +543,19 @@ def test_a_class_is_not_started_twice(store, box):
 
     # Asserts
     assert pool.submit.call_count == 1
+
+
+def test_an_answer_that_cannot_be_saved_does_not_stop_the_booking(store):
+    # Data
+    record = booker.recorder(store, "ana")
+
+    # Mock methods
+    with patch.object(store, "save_answer", side_effect=sqlite3.OperationalError("locked")) as save:
+        # Invoke method
+        record("book", "7 20270107", "200 {}")
+
+    # Asserts
+    save.assert_called_once()
 
 
 def test_database_errors_do_not_stop_the_booker(store, box):

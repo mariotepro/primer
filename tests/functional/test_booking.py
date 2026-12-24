@@ -15,7 +15,7 @@ from fake_aimharder import (
     WAITLISTED,
     WOD,
 )
-from world import ADMIN, ANA, LUIS, OPENS, STARTS, wait_until
+from world import ADMIN, ANA, LUIS, OPENS, PASSWORD, STARTS, wait_until
 
 DAY = "20270107"
 # The watcher reads today and the next fifteen days.
@@ -228,6 +228,32 @@ def test_a_restart_after_booking_changes_nothing(world):
     # Asserts
     ana.wait_for("booked")
     assert world.box.count(ANA, "book") == 1
+
+
+def test_every_answer_is_saved_to_study_it_later(world):
+    # Data
+    world.box.faults[ANA, "book"] = [CUT_BEFORE, {"bookState": -99}, PENALTY]
+    world.box.opens_late = timedelta(seconds=2)
+
+    # Invoke method
+    [ana] = world.open_with(ANA)
+    wait_until(ana.failures, "the penalty is told")
+    ana.ask()
+    ana.wait_for("booked")
+    before = world.answers()
+    ana.post("/perfil/borrar")
+
+    # Asserts
+    assert [(user, action, answer) for user, action, answer, _ in before] == [
+        (ANA, "book", "ConnectionError: no answer"),
+        (ANA, "book", '200 {"bookState": -99}'),
+        (ANA, "book", '200 {"bookState": -12, "errorMssg": "Penalizaci\\u00f3n en curso"}'),
+        (ANA, "book", '200 {"bookState": -4}'),
+        (ANA, "book", '200 {"bookState": 1}'),
+    ]
+    assert before[3][3] > 1
+    assert PASSWORD not in str(before)
+    assert world.answers() == []
 
 
 def test_a_class_that_never_opens_fails_when_it_starts(world):

@@ -4,9 +4,11 @@ import os
 import re
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -94,6 +96,11 @@ class World:
         """Kill the app."""
         self.process.send_signal(signal.SIGKILL)
         self.process.wait()
+
+    def answers(self):
+        """Return what the app has saved of AimHarder: user, action, answer and times."""
+        with closing(sqlite3.connect(self.folder / "primer.db")) as db:
+            return db.execute("SELECT username, action, answer, times FROM answers ORDER BY rowid").fetchall()
 
     def user(self, username=ANA, password=PASSWORD):
         """Return a browser already signed in."""

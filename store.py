@@ -50,6 +50,16 @@ CREATE TABLE IF NOT EXISTS log (
     class_name TEXT,
     starts_at TEXT
 );
+CREATE TABLE IF NOT EXISTS answers (
+    username TEXT NOT NULL,
+    action TEXT NOT NULL,
+    sent TEXT NOT NULL,
+    answer TEXT NOT NULL,
+    first_at TEXT NOT NULL,
+    last_at TEXT NOT NULL,
+    times INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (username, action, sent, answer)
+);
 """
 
 # Columns added after the first version, for the databases that already exist.
@@ -168,13 +178,14 @@ class Store:
             db.execute("UPDATE users SET blocked = ? WHERE id = ? AND username != ?", (blocked, user_id, self.admin))
 
     def delete_user(self, user_id: int) -> None:
-        """Delete a user, their requests and their part of the log. The admin cannot be deleted."""
+        """Delete a user, their requests, their part of the log and the answers they got. The admin cannot be deleted."""
         with self._transaction() as db:
             deleted = db.execute(
                 "DELETE FROM users WHERE id = ? AND username != ? RETURNING username", (user_id, self.admin)
             ).fetchone()
             if deleted:
                 db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
+                db.execute("DELETE FROM answers WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
@@ -331,7 +342,8 @@ class Store:
         with self._transaction() as db:
             db.execute(
                 "UPDATE requests SET status = ?, detail = ?, unseen = ? "
-                "WHERE id = ? AND class_id = ? AND starts_at = ? AND user_id = (SELECT id FROM users WHERE username = ?)",
+                "WHERE id = ? AND class_id = ? AND starts_at = ? "
+                "AND user_id = (SELECT id FROM users WHERE username = ?)",
                 (
                     status,
                     detail,
@@ -359,6 +371,17 @@ class Store:
                 "INSERT INTO log (happened_at, username, status, detail, class_name, starts_at) "
                 "SELECT ?, username, ?, ?, ?, ? FROM users WHERE username = ?",
                 (happened_at.isoformat(), *values, username),
+            )
+
+    def save_answer(self, username: str, answered_at: datetime, action: str, sent: str, answer: str) -> None:
+        """Keep what AimHarder answers to a user. The same answer again is only counted, as there may be thousands."""
+        moment = answered_at.isoformat()
+        with self._transaction() as db:
+            db.execute(
+                "INSERT INTO answers (username, action, sent, answer, first_at, last_at) "
+                "SELECT username, ?, ?, ?, ?, ? FROM users WHERE username = ? "
+                "ON CONFLICT DO UPDATE SET last_at = excluded.last_at, times = times + 1",
+                (action, sent, answer, moment, moment, username),
             )
 
     def log(self, bookings: bool) -> list[dict]:

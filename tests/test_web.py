@@ -148,7 +148,7 @@ def test_aimharder_checks_the_same_name_that_is_stored(app, store, aimharder):
     browser(app, " ANA@box.es ")
 
     # Asserts
-    aimharder.assert_called_once_with(ANA, "buena")
+    assert aimharder.call_args.args[:2] == (ANA, "buena")
     assert store.user(ANA) is not None
 
 
@@ -348,7 +348,10 @@ def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
     after = client.get(HOME).text
 
     # Asserts
-    assert all("No tienes plaza en esta clase" in page and "La clase y su lista de espera están llenas." in page for page in before)
+    assert all(
+        "No tienes plaza en esta clase" in page and "La clase y su lista de espera están llenas." in page
+        for page in before
+    )
     assert "No tienes plaza" not in after
 
 
@@ -796,7 +799,12 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
     assert "Todavía no hay descargas" in empty.text
     assert "WOD del 11/01 a las 19:00" in page.text
     assert "04/01 a las 12:00:02" in page.text
-    for text in ("Se vuelve a intentar", "Todavía no estaba abierta", "No reservada", "La clase y su lista de espera están llenas"):
+    for text in (
+        "Se vuelve a intentar",
+        "Todavía no estaba abierta",
+        "No reservada",
+        "La clase y su lista de espera están llenas",
+    ):
         assert text in page.text
     for text in ("Descargado", "Fallida", "AimHarder no ha respondido bien (503)"):
         assert text in page.text
