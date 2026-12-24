@@ -235,7 +235,7 @@ def require_user() -> Response | None:
         renew_old_cookie()
     user = signed_in_user(username)
     if user and user["id"] not in current_app.config["WATCHER"].rejected:
-        record_visit(user)
+        record_visit(dict(user))
         g.user = user
         g.is_admin = username == store.admin
         g.accounts = [account for name in session[TOKENS] if (account := signed_in_user(name))]
@@ -255,7 +255,7 @@ def require_user() -> Response | None:
     return answer
 
 
-def record_visit(user: sqlite3.Row) -> None:
+def record_visit(user: dict) -> None:
     """Record that the user is using the website, unless it has just been done."""
     now = box_now()
     if user["last_seen"] and now - datetime.fromisoformat(user["session_seen"]) < VISIT_INTERVAL:
