@@ -40,7 +40,7 @@
 
 <h2>Cookies</h2>
 <p>Usamos una sola cookie, un archivo pequeño que recuerda en este dispositivo las cuentas con las que has entrado. Si cierras la sesión de todas tus cuentas, desaparece.</p>
-<p>La sesión se cierra sola si pasas {{ session_unused }} días sin usar Prímer, y como mucho al año de entrar. También se cierra si entras con una contraseña nueva en otro dispositivo.</p>
+<p>La sesión se cierra sola si pasas {{ session_unused }} días sin usar Prímer, y como mucho al año de entrar. También se cierra si entras con una contraseña nueva en otro dispositivo, o si pulsas «Cerrar mis otras sesiones» en <a href="{{ url_for('site.profile') }}">tu perfil</a>.</p>
 
 {% if not g.user %}<a class="button" href="{{ url_for('site.sign_in') }}">Volver a la entrada</a>{% endif %}
 {% endblock %}

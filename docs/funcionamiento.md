@@ -122,6 +122,7 @@ Cada vez que alguien entra se abre una sesión. La base de datos guarda un resum
 |---|---|
 | Al pulsar «Cerrar sesión» | La de ese dispositivo |
 | Al entrar con una contraseña distinta de la guardada | Todas las anteriores de esa cuenta |
+| Al pulsar «Cerrar mis otras sesiones» en el perfil | Todas las de esa cuenta menos la que se está usando |
 | Al bloquear o borrar la cuenta | Todas las de esa cuenta |
 | A los 90 días sin usarla, o al año de abrirla | Esa |
 
@@ -146,10 +147,68 @@ Para que nadie deje a los demás sin la app:
 | Intentos de entrar en una cuenta | 10 cada 15 minutos |
 | Intentos de entrar desde una dirección de internet | 30 cada 15 minutos |
 | Clases pedidas por un usuario | 100 cada 15 minutos, y 30 programadas a la vez |
+| Cancelaciones de un usuario | 30 cada 15 minutos |
 | Personas esperando a AimHarder desde la web | 4 a la vez. Las demás páginas siguen funcionando |
 | Tamaño de lo que se envía a la web | 64 KB |
 
+No hay un máximo de sesiones por cuenta. Duran tanto porque Prímer se usa a diario en el móvil y entrar a menudo solo serviría para escribir más veces la contraseña.
+
+Quien falle 10 veces con el correo de otra persona le impide entrar durante 15 minutos. Es a propósito: las sesiones que ya tiene abiertas y sus reservas siguen funcionando.
+
 Los intentos se cuentan en memoria y se olvidan al reiniciar. La dirección es la que anota el proxy; si no es de internet, su límite no se aplica, porque sería el mismo para todos.
+
+## Seguridad
+
+### Quién puede ver y cambiar cada dato
+
+| Dato | Su usuario | Administrador | Los demás |
+|---|---|---|---|
+| Correo | Lo ve | Lo ve | No |
+| Nombre | Lo ve y lo cambia | Lo ve | No |
+| Contraseña | La cambia al entrar con otra. No la ve | No la ve | No |
+| Clases pedidas y plazas | Las ve y las cambia | Las ve | No |
+| Sesiones | Las cierra | Las cierra al bloquear la cuenta | No |
+| Registro de actividad y accesos | No | Lo ve | No |
+| Horario del box | Lo ve | Lo ve | Lo ven todos los que han entrado |
+
+El servidor lo comprueba en cada petición. Quien no ha entrado solo ve la entrada y «Datos que guardamos».
+
+### Qué se comprueba de lo que llega
+
+| Dato | Regla |
+|---|---|
+| Correo y contraseña | Los comprueba AimHarder. Del correo se quitan los espacios de los lados y las mayúsculas |
+| Nombre | Se recorta a 40 letras |
+| Clase y día | Un número y una fecha que estén en el horario guardado y no hayan empezado |
+| Tipos del filtro | Se ignoran los que no están en el horario |
+| Cualquier formulario | Lleva un código que solo conoce la página de esa sesión |
+
+### Claves y cifrado
+
+| Qué protege | Cómo | Dónde está la clave |
+|---|---|---|
+| Contraseñas de AimHarder | Fernet: AES-128-CBC y HMAC-SHA256 | `PRIMER_KEY` |
+| Firma de la cookie | HMAC-SHA1, el de Flask. No basta para entrar: hace falta además el código de sesión | Sale de `PRIMER_KEY` |
+| Códigos de sesión | 256 bits al azar. Se guarda su SHA-256 | No tienen |
+
+- La contraseña se guarda de forma que se pueda descifrar, porque Prímer la necesita para entrar en AimHarder.
+- `PRIMER_KEY` solo la tiene quien administra el servidor. Se guarda fuera del repositorio y aparte de las copias de seguridad.
+- Se cambia si alguien ha podido verla o si deja de administrar el servidor quien la conocía. El README explica cómo.
+
+### Qué se registra
+
+| Registro | Qué contiene | Cuánto dura |
+|---|---|---|
+| Actividad (`log`) | Intentos de reservar y de leer el horario | 30 días |
+| Accesos (`accesses`) | Entradas, fallos y lo que hace el administrador | 30 días, 10.000 como mucho |
+| Respuestas (`answers`) | Lo que contesta AimHarder | Hasta borrar la cuenta |
+| Mensajes del contenedor | Avisos y errores técnicos, con el número de usuario y sin su correo | Lo que guarde Docker |
+
+Ninguno lleva contraseñas ni códigos de sesión. Las horas son las de España, sin indicar la zona.
+
+### Cuándo se actualizan las dependencias
+
+GitHub avisa cuando una tiene un fallo conocido. Si es grave y afecta a Prímer, se actualiza en 7 días; si no, en 30. Las versiones y su huella están en `requirements.txt`.
 
 ## Las respuestas de AimHarder
 
@@ -172,6 +231,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 | Usuario | Cancelar una plaza | Se le pregunta y se cancela en AimHarder | Si es tarde, se le avisa de que pierde la clase y decide. Si falla, conserva la plaza |
 | Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | |
 | Usuario | Usar varias cuentas en el mismo móvil | Cambia de una a otra desde su perfil | Una página abierta con la cuenta anterior no actúa sobre la nueva |
+| Usuario | Cerrar la sesión de un dispositivo perdido | Desde su perfil, cierra todas menos la que usa | |
 | Usuario | Cambiar su nombre o borrar su cuenta | Se guarda, o se borran sus datos. Sus plazas de AimHarder no se cancelan | |
 | Administrador | Reservar antes que nadie | Su petición va siempre primero | Tras 5 errores seguidos, o mientras se rechaza su contraseña, pasan los demás |
 | Administrador | Ver y gestionar usuarios | Los bloquea, desbloquea o borra | No puede bloquearse ni borrarse a sí mismo |

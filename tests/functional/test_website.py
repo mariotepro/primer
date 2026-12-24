@@ -4,7 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from fake_aimharder import BOOKED, CORE, CUT_BEFORE, DOWN, HANG_AFTER, NOT_JSON, REJECTED, WAITLISTED, WOD
+from fake_aimharder import BOOKED, CORE, CUT_BEFORE, DOWN, HANG_AFTER, NOT_JSON, REDIRECTED, REJECTED, WAITLISTED, WOD
 from cryptography.fernet import Fernet
 from world import ADMIN, ANA, LUIS, MORNING, OPENS, STARTS, Browser, wait_until
 
@@ -414,6 +414,33 @@ def test_a_copied_cookie_does_not_outlive_the_session(world, ending):
     assert before.endswith("/perfil")
     assert after.url.endswith("/entrar")
     assert "Tu sesión se ha cerrado" in after.text
+
+
+def test_closing_the_other_sessions_keeps_this_one(world):
+    # Data
+    ana, lost, luis = world.user(), world.user(), world.user(LUIS)
+
+    # Invoke method
+    page = ana.post("/perfil/sesiones")
+
+    # Asserts
+    assert "Hemos cerrado tus otras sesiones" in page.text
+    assert ana.get("/perfil").url.endswith("/perfil")
+    assert "Tu sesión se ha cerrado" in lost.get("/perfil").text
+    assert luis.get("/perfil").url.endswith("/perfil")
+
+
+def test_the_password_is_not_sent_to_where_aimharder_redirects(world):
+    # Data
+    world.box.faults[ANA, "login"] = [REDIRECTED]
+    ana = Browser(world)
+
+    # Invoke method
+    page = ana.sign_in(ANA)
+
+    # Asserts
+    assert "AimHarder no responde" in page.text
+    assert world.box.count(ANA, "login") == 1
 
 
 def test_the_app_keeps_working_while_aimharder_hangs(world):

@@ -21,6 +21,7 @@ HANG_AFTER = "it is done, but the answer does not come"
 DOWN = "error 503"
 REJECTED = "error 401"
 NOT_JSON = "a page instead of data"
+REDIRECTED = "a redirection that asks to send the same again"
 
 
 class FakeAimHarder:
@@ -163,18 +164,22 @@ class Handler(BaseHTTPRequestHandler):
             self.answer({}, status=503)
         elif fault == REJECTED:
             self.answer({}, status=401)
+        elif fault == REDIRECTED:
+            self.answer({}, status=307, location=self.path)
         elif fault == NOT_JSON:
             self.answer(None)
         else:
             self.answer(fault)
         return True
 
-    def answer(self, data, status=200, cookie=None):
+    def answer(self, data, status=200, cookie=None, location=None):
         """Send the answer."""
         body = b"<html></html>" if data is None else json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         if cookie:
             self.send_header("Set-Cookie", f"session={cookie}; Path=/")
+        if location:
+            self.send_header("Location", location)
         self.end_headers()
         self.wfile.write(body)

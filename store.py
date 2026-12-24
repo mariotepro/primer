@@ -261,6 +261,12 @@ class Store:
             )
             db.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 
+    def close_other_sessions(self, username: str, token: str) -> None:
+        """Close every session of a user except one."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM sessions WHERE username = ? AND token_hash != ?", (username, token_hash(token)))
+            db.execute("UPDATE users SET old_cookies_until = NULL WHERE username = ?", (username,))
+
     def user(self, username: str) -> sqlite3.Row | None:
         """Return a user, or None if they do not exist. Ids are not used here: SQLite reuses those of deleted users."""
         with self._transaction() as db:
