@@ -13,6 +13,7 @@ import requests
 LOGIN_URL = "https://aimharder.com"
 BOX_URL = "https://themonkeybox.aimharder.com"
 BOX_ID = 9824
+SESSION_COOKIE = "amhrdrauth"
 TIMEOUT = 15
 # Enough for any answer to a booking. A whole web page is not worth keeping.
 MAX_RECORDED = 2000
@@ -92,10 +93,8 @@ class AimHarder:
         self.answer = ""
         self.http = requests.Session()
         self.http.headers["X-Requested-With"] = "XMLHttpRequest"
-        fingerprint = secrets.token_hex(25)
         with self._recording("login", only_errors=True):
-            token = self._request_token(username, password, fingerprint)
-            self._open_session(token, fingerprint)
+            self._sign_in(username, password)
 
     @contextmanager
     def _recording(self, action: str, sent: str = "", only_errors: bool = False) -> Iterator[None]:
@@ -111,40 +110,23 @@ class AimHarder:
             if failure or not only_errors:
                 self.record(action, sent, failure + self.answer)
 
-    def _request_token(self, username: str, password: str, fingerprint: str) -> str:
-        """Exchange the credentials for the token that opens the session."""
+    def _sign_in(self, username: str, password: str) -> None:
+        """Exchange the credentials for the cookie of the session."""
         response = self.http.post(
             f"{LOGIN_URL}/api/login",
-            json={"username": username, "password": password, "fingerprint": fingerprint, "iniframe": 0},
+            json={"username": username, "password": password, "fingerprint": secrets.token_hex(25), "iniframe": 0},
             timeout=TIMEOUT,
             # A redirection would send the password to another address.
             allow_redirects=False,
         )
-        # The text is left out because it may carry the token.
+        # The text is left out because it carries a token that opens more sessions.
         self.answer = str(response.status_code)
         if response.status_code == requests.codes.unauthorized:
             raise LoginError("Usuario o contraseña incorrectos")
         response.raise_for_status()
-        try:
-            return response.json()["data"]["auth"]["refreshToken"]
-        except (KeyError, TypeError, ValueError):
-            raise ConnectionError("AimHarder ha cambiado la respuesta del acceso") from None
-
-    def _open_session(self, token: str, fingerprint: str) -> None:
-        """Store the session in the cookies. Errors never show the URL, because it carries the token."""
-        # Or a failure here would be recorded with the answer to the previous step.
-        self.answer = NO_ANSWER
-        try:
-            response = self.http.get(
-                f"{LOGIN_URL}/setrefresh",
-                params={"redirect": f"{BOX_URL}/schedule", "token": token, "fingerprint": fingerprint},
-                timeout=TIMEOUT,
-            )
-        except requests.RequestException:
-            raise ConnectionError("AimHarder no responde al abrir la sesión") from None
-        self.answer = str(response.status_code)
-        if not response.ok:
-            raise ConnectionError(f"AimHarder no ha abierto la sesión ({response.status_code})")
+        # Without it AimHarder shows the public schedule, and the places of the user would seem lost.
+        if SESSION_COOKIE not in response.cookies:
+            raise ConnectionError("AimHarder ha cambiado la respuesta del acceso")
         LOGGER.debug("Session opened")
 
     def classes(self, day: date) -> list[dict]:
