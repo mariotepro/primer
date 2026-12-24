@@ -133,7 +133,7 @@ def test_the_schedule_hides_what_cannot_be_booked(world):
 def test_the_filter(world, types, shown):
     # Data
     ana = world.user()
-    wait_until(lambda: "WOD" in ana.get("/?dia=2027-01-05").text, "the schedule is read")
+    wait_until(lambda: "WOD a las" in ana.get("/?dia=2027-01-05").text, "the schedule is read")
 
     # Invoke method
     page = ana.post("/filtro", page="/", day="2027-01-05", class_type=types).text
