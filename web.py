@@ -655,12 +655,12 @@ def log() -> str:
     )
 
 
-def chosen_user() -> sqlite3.Row:
+def chosen_user() -> dict:
     """Return the user of a button. It is not chosen by id, as an old page could show one that now is of another."""
     user = current_app.config["STORE"].user(request.form["username"])
     if not user or user["username"] == g.user["username"]:
         abort(requests.codes.bad_request)
-    return user
+    return dict(user)
 
 
 @panel.post("/usuarios/bloquear")
