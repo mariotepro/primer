@@ -17,6 +17,8 @@ Cómo funciona por dentro, con diagramas: [docs/funcionamiento.md](docs/funciona
 2. Arranca la app con `docker compose up -d`.
 3. Pon delante un proxy con HTTPS. Sin HTTPS no se puede entrar. El proxy tiene que añadir la dirección del visitante al final de `X-Forwarded-For`.
 
+   Prímer solo admite conexiones desde el propio servidor. Si el proxy está en otro sitio, cambia `127.0.0.1` en `compose.yaml` por una dirección a la que solo llegue el proxy: quien se conecte sin pasar por él puede inventarse su dirección y saltarse el límite de intentos por dirección.
+
 Los datos quedan en el volumen `data`.
 
 ## Copia de seguridad

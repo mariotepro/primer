@@ -7,7 +7,8 @@ services:
       PRIMER_KEY: ${PRIMER_KEY:?}
       PRIMER_ADMIN: ${PRIMER_ADMIN:?}
     ports:
-      - "8000:8000"
+      # Only for the proxy: whoever connects directly can make up their address
+      - "127.0.0.1:8000:8000"
     volumes:
       - data:/data
 
