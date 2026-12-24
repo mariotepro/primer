@@ -15,6 +15,7 @@ BOX_ID = 9824
 TIMEOUT = 15
 # Enough for any answer to a booking. A whole web page is not worth keeping.
 MAX_RECORDED = 2000
+NO_ANSWER = "no answer"
 DAY_FORMAT = "%Y%m%d"
 POST = "POST"
 
@@ -88,7 +89,7 @@ class AimHarder:
     @contextmanager
     def _recording(self, action: str, sent: str = "", only_errors: bool = False) -> Iterator[None]:
         """Record the answer to a call, to study later how AimHarder behaves."""
-        self.answer = "no answer"
+        self.answer = NO_ANSWER
         try:
             yield
         except Exception as error:
@@ -116,6 +117,8 @@ class AimHarder:
 
     def _open_session(self, token: str, fingerprint: str) -> None:
         """Store the session in the cookies. Errors never show the URL, because it carries the token."""
+        # Or a failure here would be recorded with the answer to the previous step.
+        self.answer = NO_ANSWER
         try:
             response = self.http.get(
                 f"{LOGIN_URL}/setrefresh",

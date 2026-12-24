@@ -207,6 +207,21 @@ def test_a_rejected_sign_in_only_records_its_code(http):
     record.assert_called_once_with("login", "", "LoginError: 401")
 
 
+def test_a_session_that_does_not_open_is_not_recorded_with_the_previous_answer(http):
+    # Data
+    record = Mock()
+
+    # Mock methods
+    http.get.side_effect = requests.Timeout
+
+    # Invoke method
+    with pytest.raises(ConnectionError):
+        AimHarder("ana", "clave", record)
+
+    # Asserts
+    record.assert_called_once_with("login", "", "ConnectionError: no answer")
+
+
 @pytest.mark.parametrize("answer", [[], {"bookState": "1"}, {"bookState": -12, "errorMssg": ["No"]}])
 def test_a_booking_with_another_format_is_a_connection_error(http, answer):
     # Data
