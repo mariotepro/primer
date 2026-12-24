@@ -91,7 +91,7 @@ class UserRequest:
     imported: bool
 
 
-def with_dates(row: sqlite3.Row) -> dict:
+def with_dates(row: dict) -> dict:
     """Return a request with its moments as dates."""
     return {
         **row,
@@ -224,7 +224,7 @@ class Store:
                 "WHERE user_id = ? AND starts_at >= ? ORDER BY starts_at",
                 (user_id, since.isoformat()),
             ).fetchall()
-        return [with_dates(row) for row in rows]
+        return [with_dates(dict(row)) for row in rows]
 
     def unseen_failures(self, user_id: int) -> list[dict]:
         """Return the classes that the user has not got and does not know about yet, even if they have started."""
@@ -234,7 +234,7 @@ class Store:
                 "WHERE user_id = ? AND unseen ORDER BY starts_at",
                 (user_id,),
             ).fetchall()
-        return [with_dates(row) for row in rows]
+        return [with_dates(dict(row)) for row in rows]
 
     def mark_seen(self, user_id: int, request_ids: list[int]) -> None:
         """Record that the user has read why they did not get these classes."""

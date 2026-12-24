@@ -12,7 +12,7 @@ import requests
 
 import booker
 from aimharder import BOOKED, FULL, TOO_EARLY, WAITLISTED, LoginError, SessionExpired
-from booker import MAX_REJECTIONS, PASSWORD_REJECTED, PENALIZED, REJECTION_WAIT, Booker
+from booker import MAX_REJECTIONS, SIGN_IN_REJECTED, PENALIZED, REJECTION_WAIT, Booker
 from conftest import ADMIN
 from store import PENALTY_LASTS
 
@@ -265,7 +265,7 @@ def test_wrong_password_fails_before_and_after_opening(store, box, seconds_to_op
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert results(store) == {"ana": ("failed", PASSWORD_REJECTED)}
+    assert results(store) == {"ana": ("failed", SIGN_IN_REJECTED)}
 
 
 def test_changed_encryption_key_fails(store, box):
@@ -278,7 +278,7 @@ def test_changed_encryption_key_fails(store, box):
     Booker(store, Event()).book_class(CLASS_ID, STARTS)
 
     # Asserts
-    assert results(store) == {"ana": ("failed", PASSWORD_REJECTED)}
+    assert results(store) == {"ana": ("failed", SIGN_IN_REJECTED)}
 
 
 @pytest.mark.parametrize(
@@ -422,11 +422,12 @@ def test_a_request_removed_while_booking_does_not_change_the_one_that_gets_its_i
 def test_an_error_starting_a_class_reaches_the_caller(store, box):
     # Data
     ask(store, "ana")
+    service = Booker(store, Event())
 
     # Mock methods
     with patch("booker.ThreadPoolExecutor.submit", side_effect=RuntimeError), pytest.raises(RuntimeError):
         # Invoke method
-        Booker(store, Event()).run()
+        service.run()
 
     # Asserts
     assert results(store) == {"ana": ("pending", "")}

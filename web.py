@@ -65,6 +65,7 @@ SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
+ERROR_PAGE = "error.html"
 PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
 USERS = "site.panel.users"
 
@@ -195,7 +196,7 @@ def aimharder_down(error: Exception) -> tuple[str, int]:
     LOGGER.warning("AimHarder is not answering: %s", type(error).__name__)
     LOGGER.debug(STACK_TRACE, exc_info=error)
     text = "Las clases que ya habías elegido siguen guardadas."
-    return render_template("error.html", title="AimHarder no responde", text=text), requests.codes.bad_gateway
+    return render_template(ERROR_PAGE, title="AimHarder no responde", text=text), requests.codes.bad_gateway
 
 
 @site.errorhandler(CSRFError)
@@ -203,14 +204,14 @@ def old_page(error: CSRFError) -> tuple[str, int]:
     """Explain that the form belongs to another session or account."""
     LOGGER.warning("Form rejected: %s", error.description)
     text = "Has cambiado de cuenta o de sesión desde que la abriste, así que no se ha hecho nada."
-    return render_template("error.html", title="Esta página se ha quedado antigua", text=text), requests.codes.bad_request
+    return render_template(ERROR_PAGE, title="Esta página se ha quedado antigua", text=text), requests.codes.bad_request
 
 
 @site.errorhandler(requests.codes.bad_request)
 def bad_form(_: Exception) -> tuple[str, int]:
     """Explain that the data of a form makes no sense, which the buttons of the app never send."""
     text = "Los datos enviados no son válidos, así que no se ha hecho nada."
-    return render_template("error.html", title="No se ha entendido la petición", text=text), requests.codes.bad_request
+    return render_template(ERROR_PAGE, title="No se ha entendido la petición", text=text), requests.codes.bad_request
 
 
 @site.get("/entrar")

@@ -46,7 +46,7 @@ REASONS = {
 PENALTY = "penalización"
 # What the users read, as the text of AimHarder is hard to understand.
 PENALIZED = "Tienes una penalización en AimHarder"
-PASSWORD_REJECTED = "AimHarder no ha aceptado tu contraseña. Cierra la sesión y vuelve a entrar"
+SIGN_IN_REJECTED = "AimHarder no ha aceptado tu contraseña. Cierra la sesión y vuelve a entrar"
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -236,7 +236,7 @@ class Booker:
         LOGGER.warning("Rejection %s in request %s: %s", len(rejections), request.id, error)
         LOGGER.debug(STACK_TRACE, exc_info=True)
         if len(rejections) >= MAX_REJECTIONS:
-            self._finish(request, FAILED, PASSWORD_REJECTED, str(error))
+            self._finish(request, FAILED, SIGN_IN_REJECTED, str(error))
         else:
             self.store.log_booking(box_now(), request, PENDING, str(error))
 
