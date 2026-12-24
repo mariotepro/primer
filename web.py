@@ -5,7 +5,7 @@ import logging
 import os
 import sqlite3
 import zlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from ipaddress import ip_address, ip_network
@@ -17,6 +17,7 @@ import waitress
 from flask import (
     Blueprint,
     Flask,
+    Request,
     abort,
     current_app,
     flash,
@@ -27,8 +28,10 @@ from flask import (
     session,
     url_for,
 )
+from flask.sessions import SecureCookieSession, SecureCookieSessionInterface
 from flask_wtf import CSRFProtect
 from flask_wtf.csrf import CSRFError
+from itsdangerous import BadSignature
 from werkzeug.wrappers import Response
 
 from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
@@ -40,7 +43,7 @@ from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_stat
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.18"
+VERSION = "1.19"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -55,6 +58,20 @@ MAX_SIGN_INS_BY_ADDRESS = 30
 MAX_ASKS = 100
 # Two a day in all the days of the schedule.
 MAX_PENDING = 30
+# The prefix makes browsers reject the cookies that other websites of the same domain could set.
+COOKIE = "__Host-primer"
+# Name until version 1.18. The sessions end after a year, so from January 2028 this can go.
+OLD_COOKIE = "session"
+# Browsers only load what comes from the app itself. The color of each class is written in its style attribute.
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
+    "style-src-attr 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; "
+    "form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+    "Strict-Transport-Security": "max-age=31536000",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
 # Writing to the disk is slow, so the visits closer than this are not recorded.
 VISIT_INTERVAL = timedelta(minutes=1)
 # Color of each class type, as a hue in degrees, chosen so that the current types of the box do not look alike.
@@ -119,11 +136,34 @@ class Busy(Exception):
     """Too many people are waiting for AimHarder at the same time."""
 
 
-def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
-    """Build the website on top of the given store, which the watcher keeps up to date."""
+class CookieSessions(SecureCookieSessionInterface):
+    """Sessions of Flask that also read the cookie with the old name, so that nobody has to sign in again."""
+
+    def open_session(self, app: Flask, request: Request) -> SecureCookieSession | None:
+        """Return the content of the cookie. That of the old one is saved with the new name."""
+        old_cookie = request.cookies.get(OLD_COOKIE)
+        if not old_cookie or self.get_cookie_name(app) in request.cookies:
+            return super().open_session(app, request)
+        try:
+            content = self.get_signing_serializer(app).loads(old_cookie, max_age=SESSION_LASTS.total_seconds())
+        except BadSignature:
+            content = {}
+        opened = self.session_class(content)
+        opened.modified = True
+        return opened
+
+
+def create_app(store: Store, watcher: Watcher, secret_key: str, old_keys: Sequence[str] = ()) -> Flask:
+    """Build the website on top of the given store, which the watcher keeps up to date.
+
+    The cookies signed with the old keys are still valid.
+    """
     app = Flask(__name__)
+    app.session_interface = CookieSessions()
     app.config.update(
         SECRET_KEY=secret_key,
+        SECRET_KEY_FALLBACKS=list(old_keys),
+        SESSION_COOKIE_NAME=COOKIE,
         # With Strict, following a link from another website looked like a visitor and closed the session.
         # Changes are still safe: they are only made by POST and with a form token.
         SESSION_COOKIE_SAMESITE="Lax",
@@ -151,6 +191,17 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
         """Add the version of the static files to their addresses."""
         if endpoint == "static":
             values["v"] = version
+
+    @app.after_request
+    def protect(answer: Response) -> Response:
+        """Tell the browser what it must not do with the answer."""
+        answer.headers.update(SECURITY_HEADERS)
+        if request.endpoint != "static":
+            # The pages have private data, which would stay in the device after signing out.
+            answer.headers["Cache-Control"] = "no-store"
+        if OLD_COOKIE in request.cookies:
+            answer.delete_cookie(OLD_COOKIE, secure=True, httponly=True)
+        return answer
 
     app.register_blueprint(site)
     return app
@@ -186,6 +237,9 @@ def require_user() -> Response | None:
     if user and user["id"] not in current_app.config["WATCHER"].rejected:
         if now - datetime.fromisoformat(user["session_seen"]) >= VISIT_INTERVAL or not user["last_seen"]:
             store.record_visit(user["id"], session[TOKENS][username], now)
+            if current_app.config["SECRET_KEY_FALLBACKS"]:
+                # It is signed again with the new key, so that the old one can be removed later.
+                session.modified = True
         g.user = user
         g.is_admin = username == store.admin
         g.accounts = [account for name in session[TOKENS] if (account := signed_in_user(name))]
@@ -304,6 +358,7 @@ def submit_sign_in() -> Response | tuple[str, int]:
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     if not may_sign_in(username):
         LOGGER.warning("Too many sign-ins")
+        record_access("limited", username)
         flash(TOO_MANY_SIGN_INS)
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.too_many_requests
     try:
@@ -311,15 +366,18 @@ def submit_sign_in() -> Response | tuple[str, int]:
             AimHarder(username, password, recorder(store, username))
     except LoginError:
         LOGGER.warning("Sign-in rejected")
+        record_access("rejected", username)
         LOGGER.debug(STACK_TRACE, exc_info=True)
         flash(WRONG_SIGN_IN)
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.unauthorized
     user = store.user(username)
     if user and user["blocked"]:
         LOGGER.warning("User %s is blocked and tried to sign in", user["id"])
+        record_access("blocked", username)
         flash(BLOCKED)
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.forbidden
     user_id = store.save_user(username, password)
+    record_access("entered", username)
     watcher.rejected.discard(user_id)
     # Their places in AimHarder are read now, instead of waiting for the next turn.
     watcher.check_soon([username])
@@ -330,6 +388,15 @@ def submit_sign_in() -> Response | tuple[str, int]:
     session[TOKENS] = {**tokens, username: store.open_session(username, box_now())}
     use_account(username)
     return redirect(url_for(SCHEDULE))
+
+
+def record_access(event: str, username: str, affected: str | None = None) -> None:
+    """Record an access for the admin. It never fails, as it must not prevent anyone from signing in."""
+    try:
+        current_app.config["STORE"].log_access(box_now(), event, username, request.remote_addr or "", affected)
+    except sqlite3.Error as error:
+        LOGGER.warning("Could not record an access: %s", error)
+        LOGGER.debug(STACK_TRACE, exc_info=True)
 
 
 def may_sign_in(username: str) -> bool:
@@ -582,29 +649,44 @@ def log() -> str:
         "log.html",
         bookings=store.log(bookings=True),
         downloads=store.log(bookings=False),
+        accesses=store.accesses(),
         days=LOG_KEPT.days,
         shown=LOG_SHOWN,
     )
 
 
-@panel.post("/usuarios/<int:user_id>/bloquear")
-def block_user(user_id: int) -> Response:
+def chosen_user() -> sqlite3.Row:
+    """Return the user of a button. It is not chosen by id, as an old page could show one that now is of another."""
+    user = current_app.config["STORE"].user(request.form["username"])
+    if not user or user["username"] == g.user["username"]:
+        abort(requests.codes.bad_request)
+    return user
+
+
+@panel.post("/usuarios/bloquear")
+def block_user() -> Response:
     """Keep a user out and stop booking for them."""
-    current_app.config["STORE"].set_blocked(user_id, True)
+    user = chosen_user()
+    current_app.config["STORE"].set_blocked(user["id"], True)
+    record_access("user_blocked", g.user["username"], user["username"])
     return redirect(url_for(USERS))
 
 
-@panel.post("/usuarios/<int:user_id>/desbloquear")
-def unblock_user(user_id: int) -> Response:
+@panel.post("/usuarios/desbloquear")
+def unblock_user() -> Response:
     """Let a blocked user in again."""
-    current_app.config["STORE"].set_blocked(user_id, False)
+    user = chosen_user()
+    current_app.config["STORE"].set_blocked(user["id"], False)
+    record_access("user_unblocked", g.user["username"], user["username"])
     return redirect(url_for(USERS))
 
 
-@panel.post("/usuarios/<int:user_id>/borrar")
-def delete_user(user_id: int) -> Response:
+@panel.post("/usuarios/borrar")
+def delete_user() -> Response:
     """Delete a user with their stored password and requests."""
-    current_app.config["STORE"].delete_user(user_id)
+    current_app.config["STORE"].delete_user(chosen_user()["id"])
+    # Nothing is kept about them, so it does not say who they were.
+    record_access("user_deleted", g.user["username"])
     return redirect(url_for(USERS))
 
 
@@ -694,11 +776,13 @@ def main() -> None:
     watcher = Watcher(store)
     for task in (watcher.run, Booker(store, watcher.check_soon).run):
         Thread(target=run_or_exit, args=(task,), daemon=True).start()
-    # The cookie key is derived from the encryption key, so there is only one secret to set up.
-    cookie_key = hashlib.sha256(b"cookies" + key.encode()).hexdigest()
+    # The cookie keys are derived from the encryption keys, so there is only one secret to set up.
+    cookie_key, *old_keys = [hashlib.sha256(b"cookies" + one.encode()).hexdigest() for one in key.split(",")]
     waitress.serve(
-        create_app(store, watcher, cookie_key),
+        create_app(store, watcher, cookie_key, old_keys),
         port=PORT,
+        # The server does not say which program it is.
+        ident=None,
         threads=THREADS,
         max_request_body_size=MAX_BODY_BYTES,
         # The last address is the one that the proxy has seen. The previous ones are written by anyone.

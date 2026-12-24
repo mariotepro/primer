@@ -5,6 +5,7 @@ from datetime import timedelta
 
 import pytest
 from fake_aimharder import BOOKED, CORE, CUT_BEFORE, DOWN, HANG_AFTER, NOT_JSON, REJECTED, WAITLISTED, WOD
+from cryptography.fernet import Fernet
 from world import ADMIN, ANA, LUIS, MORNING, OPENS, STARTS, Browser, wait_until
 
 PLACE = (WOD, "20270107")
@@ -298,12 +299,12 @@ def test_blocking_and_unblocking_a_user(world):
     ana.ask()
 
     # Invoke method
-    admin.post("/admin/usuarios/2/bloquear")
+    admin.post("/admin/usuarios/bloquear", username=ANA)
     inside = ana.get("/")
     again = Browser(world).sign_in(ANA)
     world.go_to(OPENS + timedelta(seconds=1))
     booked_while_blocked = world.box.count(ANA, "book")
-    admin.post("/admin/usuarios/2/desbloquear")
+    admin.post("/admin/usuarios/desbloquear", username=ANA)
     ana.sign_in(ANA)
 
     # Asserts
@@ -318,8 +319,8 @@ def test_the_admin_deletes_others_but_not_themselves(world):
     admin, ana = world.user(ADMIN), world.user()
 
     # Invoke method
-    for number in (1, 2):
-        admin.post(f"/admin/usuarios/{number}/borrar")
+    for username in (ADMIN, ANA):
+        admin.post("/admin/usuarios/borrar", username=username)
 
     # Asserts
     assert ana.get("/").url.endswith("/entrar")
@@ -335,7 +336,7 @@ def test_nobody_touches_the_classes_of_another(world, action):
 
     # Invoke method
     luis.post(f"/reservas/{ana.request_id()}/{action}")
-    luis.post("/admin/usuarios/1/borrar")
+    luis.post("/admin/usuarios/borrar", username=ANA)
 
     # Asserts
     assert ana.statuses() == ["booked"]
@@ -453,3 +454,25 @@ def test_a_huge_form_is_rejected(world, pieces):
 
     # Asserts
     assert answer.status_code == 413
+
+
+def test_the_key_can_be_changed_without_anyone_noticing(world):
+    # Data
+    admin = world.user(ADMIN)
+    [ana] = world.open_with(ANA)
+    old, new = world.environment["PRIMER_KEY"], Fernet.generate_key().decode()
+
+    # Invoke method
+    world.stop()
+    world.environment["PRIMER_KEY"] = f"{new},{old}"
+    world.start()
+    world.go_to(world.now() + timedelta(minutes=2))
+    during = [browser.get("/").url for browser in (admin, ana)]
+    world.stop()
+    world.environment["PRIMER_KEY"] = new
+    world.start()
+
+    # Asserts
+    assert not [url for url in during if "entrar" in url]
+    ana.wait_for("booked")
+    assert "Usuarios</h1>" in admin.get("/admin/").text

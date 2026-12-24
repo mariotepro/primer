@@ -1,10 +1,19 @@
 {% extends "base.html" %}
 {% from "request.html" import labels %}
+{% set events = {
+  "entered": "Ha entrado",
+  "rejected": "Contraseña incorrecta",
+  "blocked": "Ha intentado entrar, pero está bloqueado",
+  "limited": "Demasiados intentos",
+  "user_blocked": "Ha bloqueado a",
+  "user_unblocked": "Ha desbloqueado a",
+  "user_deleted": "Ha borrado una cuenta",
+} %}
 {% set moment = "%d/%m a las %H:%M:%S" %}
 
 {% block content %}
 <h1>Registro de actividad</h1>
-<p class="muted">Aquí ves los últimos {{ shown }} intentos de cada tipo, con el más reciente primero. Se borran a los {{ days }} días.</p>
+<p class="muted">Aquí ves las últimas {{ shown }} anotaciones de cada tipo, con la más reciente primero. Se borran a los {{ days }} días.</p>
 
 <h2>Reservas</h2>
 {% if bookings %}
@@ -38,4 +47,20 @@
   {% endfor %}
 </ul>
 {% else %}<p>Todavía no hay descargas.</p>{% endif %}
+
+<h2>Accesos</h2>
+{% if accesses %}
+<ul class="list">
+  {% for item in accesses %}
+  <li>
+    <div>
+      {{ item.happened_at.strftime(moment) }}
+      <strong>{{ events[item.event] }} {{ item.affected or "" }}</strong>
+      <small>{{ item.username }}</small>
+      <small>Desde {{ item.address }}</small>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}<p>Todavía no hay accesos.</p>{% endif %}
 {% endblock %}

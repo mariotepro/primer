@@ -3,6 +3,8 @@
 import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from cryptography.fernet import Fernet
@@ -382,3 +384,46 @@ def test_a_new_encryption_key_closes_the_sessions_at_the_next_sign_in(store):
 
     # Asserts
     assert store.session_user("ana", token, now) is None
+
+
+def test_changing_the_key_encrypts_everything_with_the_new_one(tmp_path):
+    # Data
+    path = str(tmp_path / "keys.db")
+    old, new, lost = (Fernet.generate_key().decode() for _ in range(3))
+    first = Store(path, old, admin=ADMIN)
+    first.save_user(ADMIN, "buena")
+    first.save_user("ana@box.es", "buena")
+    Store(path, lost, admin=ADMIN).save_user("luis@box.es", "otra")
+
+    # Invoke method
+    Store(path, f"{new},{old}", admin=ADMIN)
+    after = Store(path, new, admin=ADMIN)
+
+    # Asserts
+    assert after.fernet.decrypt(after.user("ana@box.es")["password"]) == b"buena"
+    # The password of who was saved with an unknown key is not touched.
+    assert Fernet(lost).decrypt(after.user("luis@box.es")["password"]) == b"otra"
+
+
+def test_only_the_app_can_read_the_database(store):
+    # Invoke method
+    mode = Path(store.path).stat().st_mode & 0o777
+
+    # Asserts
+    assert mode == 0o600
+
+
+def test_old_accesses_and_those_that_do_not_fit_are_deleted(store):
+    # Data
+    now = datetime(2027, 1, 4)
+    store.save_user(ADMIN, "buena")
+    store.log_access(now - LOG_KEPT - timedelta(seconds=1), "rejected", ADMIN, "1.1.1.1")
+
+    # Mock methods
+    with patch("store.MAX_ACCESSES", 3):
+        # Invoke method
+        for number in range(5):
+            store.log_access(now, "rejected", ADMIN, f"8.8.8.{number}")
+
+    # Asserts
+    assert [item["address"] for item in store.accesses()] == ["8.8.8.4", "8.8.8.3", "8.8.8.2", "8.8.8.1"]

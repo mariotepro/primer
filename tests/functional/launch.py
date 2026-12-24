@@ -25,6 +25,8 @@ def without_https(*args):
     """Create the website so that its cookie also works without HTTPS."""
     app = create_app(*args)
     app.config["SESSION_COOKIE_SECURE"] = False
+    # Browsers only accept the prefix of the real name with HTTPS.
+    app.config["SESSION_COOKIE_NAME"] = "primer"
     return app
 
 

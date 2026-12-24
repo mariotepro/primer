@@ -127,6 +127,18 @@ Cada vez que alguien entra se abre una sesión. La base de datos guarda un resum
 
 Las sesiones abiertas antes de la versión 1.18 siguen valiendo: la primera vez que se usan, se cambian por una de estas. Las que no se usen antes del 1 de febrero de 2027 se cierran.
 
+La cookie se llama `__Host-primer`. Hasta la versión 1.18 se llamaba `session`; quien la tenga recibe la nueva sin volver a entrar.
+
+### Registro de accesos
+
+La tabla `accesses` guarda 30 días, y como mucho 10.000 anotaciones, quién entra, los intentos fallidos y lo que hace el administrador con los usuarios, con la dirección de internet. El administrador lo ve en el registro de actividad. De las cuentas que no están en Prímer no se guarda nada.
+
+### Lo que se le dice al navegador
+
+Cada respuesta lleva cabeceras para que el navegador solo cargue lo que viene de Prímer, use siempre HTTPS, no abra la app dentro de otra web y no guarde copia de las páginas.
+
+### Límites
+
 Para que nadie deje a los demás sin la app:
 
 | Límite | Cuánto |
@@ -164,6 +176,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 | Administrador | Reservar antes que nadie | Su petición va siempre primero | Tras 5 errores seguidos, o mientras se rechaza su contraseña, pasan los demás |
 | Administrador | Ver y gestionar usuarios | Los bloquea, desbloquea o borra | No puede bloquearse ni borrarse a sí mismo |
 | Administrador | Saber por qué falló algo | El registro de actividad guarda el motivo técnico de los últimos 30 días | |
+| Administrador | Saber quién entra o lo intenta | El registro de actividad tiene los accesos de los últimos 30 días | Si no se puede anotar, se entra igual |
 | Prímer | Seguir tras un corte | Al arrancar, mira si las plazas pendientes ya existen antes de pedirlas | |
 
 Cada caso tiene sus pruebas en `tests/functional`.

@@ -11,7 +11,7 @@ Cómo funciona por dentro, con diagramas: [docs/funcionamiento.md](docs/funciona
    | `PRIMER_KEY` | La salida de `openssl rand -base64 32 \| tr '+/' '-_'` |
    | `PRIMER_ADMIN` | El correo de AimHarder del administrador: reserva siempre primero y es el único que ve el panel de usuarios (`/admin`) |
 
-   `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde o cambia, todos los usuarios tienen que volver a entrar.
+   `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde, todos los usuarios tienen que volver a entrar.
 
 2. En el Nginx Proxy Manager de clio, crea un proxy host de `primer.mariote.pro` al puerto 8001 de clio, sin certificado.
 3. En el del VPS, crea otro de `primer.mariote.pro` al Nginx Proxy Manager de clio por WireGuard, con certificado y **Force SSL**. Sin HTTPS no se puede entrar.
@@ -33,6 +33,13 @@ docker compose cp backup-N.db primer:/data/primer.db
 docker compose run --rm --no-deps -u root primer chown primer /data/primer.db
 docker compose start primer
 ```
+
+## Cambiar la clave
+1. Crea una clave nueva y pon en `PRIMER_KEY` las dos, primero la nueva y separadas por una coma: `nueva,antigua`.
+2. Vuelve a desplegar. Al arrancar, Prímer cifra todo con la nueva. Nadie tiene que volver a entrar.
+3. Cuando los usuarios hayan abierto la app, quita la antigua y despliega otra vez. A quien no la haya abierto se le pedirá que entre.
+
+Las copias de seguridad anteriores siguen necesitando la clave antigua. Si alguien ha robado la clave, no esperes para el paso 3 y avisa a los usuarios de que cambien su contraseña de AimHarder.
 
 ## Publicar una versión
 Cambia `VERSION` en `web.py` y la etiqueta en `compose.yaml`; un test comprueba que coinciden. Con esa versión en lugar de `X.Y`:

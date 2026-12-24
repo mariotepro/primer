@@ -8,8 +8,9 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 PENDING = "pending"
 BOOKED = "booked"
@@ -21,6 +22,8 @@ DOWNLOADED = "downloaded"
 PENALTY_LASTS = timedelta(days=2)
 LOG_KEPT = timedelta(days=30)
 LOG_SHOWN = 200
+# So that whoever tries to sign in all the time does not fill the disk.
+MAX_ACCESSES = 10_000
 # A session ends when it has not been used for a while, and in any case after a year.
 SESSION_UNUSED = timedelta(days=90)
 SESSION_LASTS = timedelta(days=365)
@@ -70,6 +73,14 @@ CREATE TABLE IF NOT EXISTS sessions (
     username TEXT NOT NULL,
     created_at TEXT NOT NULL,
     last_seen TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS accesses (
+    id INTEGER PRIMARY KEY,
+    happened_at TEXT NOT NULL,
+    event TEXT NOT NULL,
+    username TEXT NOT NULL,
+    address TEXT NOT NULL,
+    affected TEXT
 );
 """
 
@@ -138,20 +149,37 @@ class Store:
     """Access to the database."""
 
     def __init__(self, path: str, key: str, admin: str):
-        """Create the tables if needed. The admin's requests always come first."""
+        """Create the tables if needed. The admin's requests always come first.
+
+        To change the key, the new one is followed by a comma and the old one.
+        """
         self.path = path
-        self.fernet = Fernet(key)
+        self.fernet = MultiFernet([Fernet(one) for one in key.split(",")])
         self.admin = admin.strip().lower()
         with self._transaction() as db:
             db.executescript(SCHEMA)
             for column, statement in NEW_COLUMNS.items():
                 if not db.execute("SELECT 1 FROM pragma_table_info(?) WHERE name = ?", column).fetchone():
                     db.execute(statement)
+            self._use_newest_key(db)
             # Every page needs all the days, so they are also kept in memory. Only this process changes them.
             self.schedules = {
                 row["day"]: (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"]))
                 for row in db.execute("SELECT * FROM schedule")
             }
+
+        # It has the passwords. SQLite gives the same permissions to its temporary files.
+        Path(path).chmod(0o600)
+
+    def _use_newest_key(self, db: sqlite3.Connection) -> None:
+        """Encrypt the passwords again with the first key, so that the others can be removed."""
+        for user in db.execute("SELECT id, password FROM users").fetchall():
+            try:
+                renewed = self.fernet.rotate(user["password"])
+            except InvalidToken:
+                # None of the keys is theirs: they will be asked for their password.
+                continue
+            db.execute("UPDATE users SET password = ? WHERE id = ?", (renewed, user["id"]))
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -275,6 +303,7 @@ class Store:
             if deleted:
                 db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM answers WHERE username = ?", (deleted["username"],))
+                db.execute("DELETE FROM accesses WHERE ? IN (username, affected)", (deleted["username"],))
                 close_sessions(db, deleted["username"])
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
@@ -462,6 +491,30 @@ class Store:
                 "SELECT ?, username, ?, ?, ?, ? FROM users WHERE username = ?",
                 (happened_at.isoformat(), *values, username),
             )
+
+    def log_access(
+        self, happened_at: datetime, event: str, username: str, address: str, affected: str | None = None
+    ) -> None:
+        """Record who signs in, or tries to, and what the admin does to the affected user.
+
+        Nothing is kept about who is not a user.
+        """
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM accesses WHERE happened_at < ? OR id <= (SELECT max(id) FROM accesses) - ?",
+                ((happened_at - LOG_KEPT).isoformat(), MAX_ACCESSES),
+            )
+            db.execute(
+                "INSERT INTO accesses (happened_at, event, username, address, affected) "
+                "SELECT ?, ?, username, ?, ? FROM users WHERE username = ?",
+                (happened_at.isoformat(), event, address, affected, username),
+            )
+
+    def accesses(self) -> list[dict]:
+        """Return the latest accesses, the newest first."""
+        with self._transaction() as db:
+            rows = db.execute("SELECT * FROM accesses ORDER BY id DESC LIMIT ?", (LOG_SHOWN,)).fetchall()
+        return [{**row, "happened_at": datetime.fromisoformat(row["happened_at"])} for row in rows]
 
     def save_answer(self, username: str, answered_at: datetime, action: str, sent: str, answer: str) -> None:
         """Keep what AimHarder answers to a user. The same answer again is only counted, as there may be thousands."""
