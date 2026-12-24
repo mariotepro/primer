@@ -327,6 +327,32 @@ def test_nobody_has_to_sign_in_again_after_updating(app, store, usernames):
         assert db.execute("SELECT count(*) FROM sessions").fetchone()[0] == len(usernames)
 
 
+def test_who_was_blocked_before_updating_is_still_out(app, store):
+    # Data
+    client = old_browser(app, store, ANA)
+    with store._transaction() as db:
+        db.execute("UPDATE users SET blocked = 1")
+
+    # Invoke method
+    pages = [client.get(HOME, follow_redirects=True), client.get(HOME, follow_redirects=True)]
+
+    # Asserts
+    assert [page.request.path for page in pages] == [SIGN_IN, SIGN_IN]
+    assert f"{ANA}: {BLOCKED}" in pages[0].text
+
+
+def test_a_session_opened_while_the_user_is_being_blocked_does_not_work(store):
+    # Data
+    store.save_user(ANA, "buena")
+    store.set_blocked(1, True)
+
+    # Invoke method
+    token = store.open_session(ANA, NOW)
+
+    # Asserts
+    assert store.session_user(ANA, token, NOW) is None
+
+
 @pytest.mark.parametrize("ending", ["sign out", "new password", "delete", "block", "time"])
 def test_an_old_cookie_that_was_copied_also_stops_working(app, store, ending):
     # Data

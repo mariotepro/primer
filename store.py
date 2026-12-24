@@ -81,7 +81,7 @@ NEW_COLUMNS = {
     ("users", "penalty_ends"): "ALTER TABLE users ADD COLUMN penalty_ends TEXT",
     ("requests", "retry_at"): "ALTER TABLE requests ADD COLUMN retry_at TEXT",
     ("requests", "imported"): "ALTER TABLE requests ADD COLUMN imported INTEGER NOT NULL DEFAULT 0",
-    # Until when the cookies from before version 1.18, which had no session here, are still valid. Later, all this can go.
+    # Until when the cookies from before version 1.18, which had no session here, are valid. Later, this can go.
     ("users", "old_cookies_until"): "ALTER TABLE users ADD COLUMN old_cookies_until TEXT DEFAULT '2027-02-01'",
     ("requests", "unseen"): "ALTER TABLE requests ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0",
 }
@@ -204,7 +204,8 @@ class Store:
         """Tell whether a cookie from before version 1.18 is still valid for a user."""
         with self._transaction() as db:
             row = db.execute(
-                "SELECT 1 FROM users WHERE username = ? AND old_cookies_until > ?", (username, now.isoformat())
+                "SELECT 1 FROM users WHERE username = ? AND old_cookies_until > ? AND NOT blocked",
+                (username, now.isoformat()),
             ).fetchone()
         return row is not None
 
@@ -213,7 +214,7 @@ class Store:
         with self._transaction() as db:
             return db.execute(
                 "SELECT u.*, s.last_seen AS session_seen FROM users u JOIN sessions s ON s.username = u.username "
-                "WHERE u.username = ? AND s.token_hash = ? AND s.last_seen > ? AND s.created_at > ?",
+                "WHERE u.username = ? AND NOT u.blocked AND s.token_hash = ? AND s.last_seen > ? AND s.created_at > ?",
                 (
                     username,
                     token_hash(token),
@@ -246,8 +247,9 @@ class Store:
     def record_visit(self, user_id: int, token: str, seen_at: datetime) -> None:
         """Record when the user, and their session, last used the website."""
         with self._transaction() as db:
-            db.execute("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (seen_at.isoformat(), token_hash(token)))
-            db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (seen_at.isoformat(), user_id))
+            moment = seen_at.isoformat()
+            db.execute("UPDATE sessions SET last_seen = ? WHERE token_hash = ?", (moment, token_hash(token)))
+            db.execute("UPDATE users SET last_seen = ? WHERE id = ?", (moment, user_id))
 
     def rename_user(self, user_id: int, name: str) -> None:
         """Change the name shown for a user. With an empty one, their email is shown."""
