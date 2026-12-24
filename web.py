@@ -230,16 +230,12 @@ def failures() -> dict:
 @site.before_request
 def require_user() -> Response | None:
     """Send to the sign-in page who has no open session or has a stored password that no longer works."""
-    store, username, now = current_app.config["STORE"], session.get(USERNAME, ""), box_now()
+    store, username = current_app.config["STORE"], session.get(USERNAME, "")
     if username and TOKENS not in session:
         renew_old_cookie()
     user = signed_in_user(username)
     if user and user["id"] not in current_app.config["WATCHER"].rejected:
-        if now - datetime.fromisoformat(user["session_seen"]) >= VISIT_INTERVAL or not user["last_seen"]:
-            store.record_visit(user["id"], session[TOKENS][username], now)
-            if current_app.config["SECRET_KEY_FALLBACKS"]:
-                # It is signed again with the new key, so that the old one can be removed later.
-                session.modified = True
+        record_visit(user)
         g.user = user
         g.is_admin = username == store.admin
         g.accounts = [account for name in session[TOKENS] if (account := signed_in_user(name))]
@@ -257,6 +253,17 @@ def require_user() -> Response | None:
         # There may be several accounts open, so it has to say which one.
         flash(f"{username}: {reason}")
     return answer
+
+
+def record_visit(user: sqlite3.Row) -> None:
+    """Record that the user is using the website, unless it has just been done."""
+    now = box_now()
+    if user["last_seen"] and now - datetime.fromisoformat(user["session_seen"]) < VISIT_INTERVAL:
+        return
+    current_app.config["STORE"].record_visit(user["id"], session[TOKENS][user["username"]], now)
+    if current_app.config["SECRET_KEY_FALLBACKS"]:
+        # It is signed again with the new key, so that the old one can be removed later.
+        session.modified = True
 
 
 def renew_old_cookie() -> None:
