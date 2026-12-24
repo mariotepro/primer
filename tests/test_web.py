@@ -20,6 +20,7 @@ from web import (
     COOKIE,
     LATE,
     MAX_ASKS,
+    MAX_CANCELS,
     MAX_BODY_BYTES,
     MAX_PENDING,
     MAX_SIGN_INS,
@@ -28,6 +29,7 @@ from web import (
     SESSION_OVER,
     OLD_COOKIE,
     TOO_MANY_ASKS,
+    TOO_MANY_CANCELS,
     TOO_MANY_PENDING,
     TOO_MANY_SIGN_INS,
     VERSION,
@@ -438,6 +440,21 @@ def test_signing_in_elsewhere_with_the_same_password_keeps_the_other_sessions(ap
     assert phone.get(HOME).status_code == 200
 
 
+def test_closing_the_other_sessions_also_closes_those_of_the_old_cookies(app, store):
+    # Data
+    phone, lost, other = browser(app), browser(app), browser(app, LUIS)
+    with store._transaction() as db:
+        db.execute("UPDATE users SET old_cookies_until = '2027-02-01'")
+
+    # Invoke method
+    phone.post("/perfil/sesiones")
+
+    # Asserts
+    assert [client.get(HOME).status_code for client in (phone, lost, other)] == [200, 302, 200]
+    assert not store.accepts_old_cookie(ANA, NOW)
+    assert store.accepts_old_cookie(LUIS, NOW)
+
+
 def test_each_session_records_when_it_is_used(app, store):
     # Data
     used, unused = browser(app), browser(app)
@@ -786,6 +803,22 @@ def booked(app, store):
     ask(client)
     set_status(store, 1, "booked")
     return client
+
+
+def test_a_user_cannot_cancel_too_many_times(app, store, box):
+    # Data
+    client = booked(app, store)
+    box.return_value.cancel.return_value = {"cancelState": 3}
+    for _ in range(MAX_CANCELS):
+        client.post(CANCEL)
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert TOO_MANY_CANCELS in page.text
+    assert box.return_value.cancel.call_count == MAX_CANCELS
+    assert len(store.user_requests(1, since=NOW)) == 1
 
 
 @pytest.mark.parametrize(("query", "back"), [({"dia": MONDAY}, f"/?dia={MONDAY}"), ({}, MY_CLASSES)])
@@ -1488,7 +1521,7 @@ def test_every_answer_tells_the_browser_what_not_to_do(app):
     for answer in answers:
         assert "default-src 'none'" in answer.headers["Content-Security-Policy"]
         assert "frame-ancestors 'none'" in answer.headers["Content-Security-Policy"]
-        assert answer.headers["Strict-Transport-Security"] == "max-age=31536000"
+        assert answer.headers["Strict-Transport-Security"] == "max-age=31536000; includeSubDomains"
         assert answer.headers["X-Content-Type-Options"] == "nosniff"
     assert [answer.headers["Cache-Control"] == "no-store" for answer in answers] == [True, True, False, True]
 

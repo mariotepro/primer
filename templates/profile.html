@@ -12,6 +12,13 @@
 <h2>Cuenta de AimHarder</h2>
 <p>Tu cuenta es <strong>{{ g.user.username }}</strong>. Si cambias la contraseña en AimHarder, cierra la sesión aquí y entra con la nueva. Si no, Prímer no podrá reservar por ti.</p>
 
+<h2>Otros dispositivos</h2>
+<p>Si pierdes el móvil o has entrado en un dispositivo que no es tuyo, pulsa este botón. Cerraremos tu sesión en todos los demás dispositivos. En este seguirás dentro.</p>
+<form method="post" action="{{ url_for('site.close_other_sessions') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <button class="secondary">Cerrar mis otras sesiones</button>
+</form>
+
 <h2>Borrar la cuenta</h2>
 {% if g.is_admin %}
 <p>La cuenta del administrador no se puede borrar.</p>

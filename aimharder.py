@@ -117,6 +117,8 @@ class AimHarder:
             f"{LOGIN_URL}/api/login",
             json={"username": username, "password": password, "fingerprint": fingerprint, "iniframe": 0},
             timeout=TIMEOUT,
+            # A redirection would send the password to another address.
+            allow_redirects=False,
         )
         # The text is left out because it may carry the token.
         self.answer = str(response.status_code)

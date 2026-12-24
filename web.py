@@ -43,7 +43,7 @@ from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_stat
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.19"
+VERSION = "1.20"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -56,6 +56,7 @@ MAX_WAITING_FOR_AIMHARDER = 4
 MAX_SIGN_INS = 10
 MAX_SIGN_INS_BY_ADDRESS = 30
 MAX_ASKS = 100
+MAX_CANCELS = 30
 # Two a day in all the days of the schedule.
 MAX_PENDING = 30
 # The prefix makes browsers reject the cookies that other websites of the same domain could set.
@@ -67,7 +68,7 @@ SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; "
     "style-src-attr 'unsafe-inline'; img-src 'self'; connect-src 'self'; manifest-src 'self'; "
     "form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
-    "Strict-Transport-Security": "max-age=31536000",
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "same-origin",
     "Cross-Origin-Opener-Policy": "same-origin",
@@ -118,6 +119,10 @@ BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administra
 SESSION_OVER = "Tu sesión se ha cerrado. Vuelve a entrar."
 TOO_MANY_SIGN_INS = f"Ha habido demasiados intentos de entrar. Espera {WINDOW_MINUTES} minutos y vuelve a probar."
 TOO_MANY_ASKS = f"Has pedido demasiadas clases en poco tiempo. Espera {WINDOW_MINUTES} minutos y vuelve a probar."
+TOO_MANY_CANCELS = (
+    f"Has intentado cancelar demasiadas veces. Espera {WINDOW_MINUTES} minutos y vuelve a probar, "
+    "o cancela en AimHarder."
+)
 TOO_MANY_PENDING = f"Ya tienes {MAX_PENDING} clases programadas, que es el máximo. Quita alguna para programar otra."
 WRONG_SIGN_IN = "El correo o la contraseña no son correctos. Revísalos y vuelve a probar."
 CANNOT_SIGN_IN = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
@@ -179,6 +184,7 @@ def create_app(store: Store, watcher: Watcher, secret_key: str, old_keys: Sequen
         SIGN_INS=Limiter(MAX_SIGN_INS),
         SIGN_INS_BY_ADDRESS=Limiter(MAX_SIGN_INS_BY_ADDRESS),
         ASKS=Limiter(MAX_ASKS),
+        CANCELS=Limiter(MAX_CANCELS),
         WAITING_FOR_AIMHARDER=BoundedSemaphore(MAX_WAITING_FOR_AIMHARDER),
     )
     CSRFProtect(app)
@@ -471,6 +477,15 @@ def save_profile() -> Response:
     return redirect(url_for("site.profile"))
 
 
+@site.post("/perfil/sesiones")
+def close_other_sessions() -> Response:
+    """Close the sessions of the current account in the other devices, for example if one has been lost."""
+    username = g.user["username"]
+    current_app.config["STORE"].close_other_sessions(username, session[TOKENS][username])
+    flash("Hemos cerrado tus otras sesiones. Solo queda abierta esta.")
+    return redirect(url_for("site.profile"))
+
+
 @site.post("/perfil/borrar")
 def delete_account() -> Response:
     """Delete the user's own account, with their stored password and requests."""
@@ -591,6 +606,9 @@ def cancel_place(request_id: int) -> str | Response:
     place = own_place(request_id)
     if not place:
         return no_place()
+    if not current_app.config["CANCELS"].allow(g.user["username"]):
+        flash(TOO_MANY_CANCELS)
+        return go_back()
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
         with waiting_for_aimharder():
