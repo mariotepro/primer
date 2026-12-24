@@ -33,7 +33,7 @@ La copia lleva las contraseñas cifradas. Para usarla hace falta la misma `PRIME
 ```sh
 docker compose stop primer
 docker compose cp backup-N.db primer:/data/primer.db
-docker compose run --rm --no-deps -u root primer chown primer /data/primer.db
+docker compose run --rm --no-deps --cap-add CHOWN -u root primer chown primer /data/primer.db
 docker compose start primer
 ```
 

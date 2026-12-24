@@ -3,6 +3,10 @@ services:
     image: ${PRIMER_REGISTRY:?}/primer:1.19
     init: true  # So that it stops at once
     restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     environment:
       PRIMER_KEY: ${PRIMER_KEY:?}
       PRIMER_ADMIN: ${PRIMER_ADMIN:?}
