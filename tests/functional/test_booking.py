@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+import fake_aimharder
 import pytest
 from fake_aimharder import (
     BOOKED,
@@ -319,3 +320,23 @@ def test_removing_a_class_while_it_is_being_booked_does_not_touch_the_next_one(w
     # Asserts
     # The place exists in AimHarder, so it comes back, and the other class goes on waiting.
     ana.wait_for("booked", "pending")
+
+
+def test_classes_that_keep_failing_do_not_leave_the_others_without_their_turn(world, monkeypatch):
+    # Data
+    days = [STARTS - timedelta(days=before) for before in (1, 2)]
+    for hour in range(10, 15):
+        monkeypatch.setitem(fake_aimharder.SLOTS, hour, (f"{hour}00", "WOD"))
+    luis, admin = world.user(LUIS), world.user(ADMIN)
+    world.box.faults[LUIS, "book"] = [{"sessionLost": 1}] * 10_000
+    for day in days:
+        for hour in range(10, 15):
+            luis.ask(day.replace(hour=hour, minute=0), hour)
+    admin.ask()
+
+    # Invoke method
+    world.go_to(OPENS - timedelta(seconds=1))
+
+    # Asserts
+    admin.wait_for("booked")
+    assert luis.statuses() == ["pending"] * 10

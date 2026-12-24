@@ -3,11 +3,14 @@
 import hashlib
 import logging
 import os
+import sqlite3
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
+from ipaddress import ip_address, ip_network
 from pathlib import Path
-from threading import Thread
+from threading import BoundedSemaphore, Thread
 
 import requests
 import waitress
@@ -31,15 +34,27 @@ from werkzeug.wrappers import Response
 from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
 from booker import OPENS_BEFORE, Booker, box_now, recorder
 from booker import sign_in as open_session
-from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
+from limits import WINDOW_MINUTES, Limiter
+from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, SESSION_LASTS, SESSION_UNUSED, WAITLISTED, Store
 from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_status
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.17"
+VERSION = "1.18"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
+# The forms of the app are much smaller. Without a limit, anyone could fill the disk.
+MAX_BODY_BYTES = 64 * 1024
+THREADS = 8
+# Calls to AimHarder may take long, so they never use all the threads: the other pages keep working.
+MAX_WAITING_FOR_AIMHARDER = 4
+# In the last minutes. Several people of the box may share an address.
+MAX_SIGN_INS = 10
+MAX_SIGN_INS_BY_ADDRESS = 30
+MAX_ASKS = 100
+# Two a day in all the days of the schedule.
+MAX_PENDING = 30
 # Writing to the disk is slow, so the visits closer than this are not recorded.
 VISIT_INTERVAL = timedelta(minutes=1)
 # Color of each class type, as a hue in degrees, chosen so that the current types of the box do not look alike.
@@ -59,7 +74,8 @@ HUES = {
 STATUS_PRIORITY = (FAILED, PENDING, WAITLISTED, BOOKED)
 
 USERNAME = "username"
-ACCOUNTS = "accounts"
+# Token of each account with an open session in this browser.
+TOKENS = "tokens"
 CLASS_TYPES = "class_types"
 SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
@@ -82,6 +98,10 @@ NOT_CANCELLED = {
     "Vuelve a probar o cancela en AimHarder.",
 }
 BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administrador."
+SESSION_OVER = "Tu sesión se ha cerrado. Vuelve a entrar."
+TOO_MANY_SIGN_INS = f"Ha habido demasiados intentos de entrar. Espera {WINDOW_MINUTES} minutos y vuelve a probar."
+TOO_MANY_ASKS = f"Has pedido demasiadas clases en poco tiempo. Espera {WINDOW_MINUTES} minutos y vuelve a probar."
+TOO_MANY_PENDING = f"Ya tienes {MAX_PENDING} clases programadas, que es el máximo. Quita alguna para programar otra."
 WRONG_SIGN_IN = "El correo o la contraseña no son correctos. Revísalos y vuelve a probar."
 CANNOT_SIGN_IN = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
 # Titles of the notice when all its classes were lost for the same reason.
@@ -95,6 +115,10 @@ site = Blueprint("site", __name__)
 panel = Blueprint("panel", __name__, url_prefix="/admin")
 
 
+class Busy(Exception):
+    """Too many people are waiting for AimHarder at the same time."""
+
+
 def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
     """Build the website on top of the given store, which the watcher keeps up to date."""
     app = Flask(__name__)
@@ -104,7 +128,7 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
         # Changes are still safe: they are only made by POST and with a form token.
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=True,
-        PERMANENT_SESSION_LIFETIME=timedelta(days=365),
+        PERMANENT_SESSION_LIFETIME=SESSION_LASTS,
         # The pages ask for changes all the time, and an answer on its way would bring back the cookie from before
         # choosing another filter or account.
         SESSION_REFRESH_EACH_REQUEST=False,
@@ -112,6 +136,10 @@ def create_app(store: Store, watcher: Watcher, secret_key: str) -> Flask:
         WTF_CSRF_TIME_LIMIT=None,
         STORE=store,
         WATCHER=watcher,
+        SIGN_INS=Limiter(MAX_SIGN_INS),
+        SIGN_INS_BY_ADDRESS=Limiter(MAX_SIGN_INS_BY_ADDRESS),
+        ASKS=Limiter(MAX_ASKS),
+        WAITING_FOR_AIMHARDER=BoundedSemaphore(MAX_WAITING_FOR_AIMHARDER),
     )
     CSRFProtect(app)
     # The proxies keep static files for a while, so their address has to change with their content.
@@ -150,37 +178,48 @@ def failures() -> dict:
 
 @site.before_request
 def require_user() -> Response | None:
-    """Send to the sign-in page who has not signed in, is blocked or has a stored password that no longer works."""
-    store = current_app.config["STORE"]
-    user = store.user(session.get(USERNAME, ""))
-    if user and not user["blocked"] and user["id"] not in current_app.config["WATCHER"].rejected:
-        now = box_now()
-        if not user["last_seen"] or now - datetime.fromisoformat(user["last_seen"]) >= VISIT_INTERVAL:
-            store.record_visit(user["id"], now)
+    """Send to the sign-in page who has no open session or has a stored password that no longer works."""
+    store, username, now = current_app.config["STORE"], session.get(USERNAME, ""), box_now()
+    if username and TOKENS not in session:
+        renew_old_cookie()
+    user = signed_in_user(username)
+    if user and user["id"] not in current_app.config["WATCHER"].rejected:
+        if now - datetime.fromisoformat(user["session_seen"]) >= VISIT_INTERVAL or not user["last_seen"]:
+            store.record_visit(user["id"], session[TOKENS][username], now)
         g.user = user
-        g.is_admin = user["username"] == store.admin
-        g.accounts = [account for name in open_accounts() if (account := store.user(name))]
+        g.is_admin = username == store.admin
+        g.accounts = [account for name in session[TOKENS] if (account := signed_in_user(name))]
         return None
     if request.endpoint in PUBLIC:
         return None
     answer = close_account()
-    if user:
-        reason = BLOCKED if user["blocked"] else "AimHarder ya no acepta tu contraseña guardada. Entra con la nueva."
+    if username:
+        known = store.user(username)
+        reason = SESSION_OVER
+        if user:
+            reason = "AimHarder ya no acepta tu contraseña guardada. Entra con la nueva."
+        elif known and known["blocked"]:
+            reason = BLOCKED
         # There may be several accounts open, so it has to say which one.
-        flash(f"{user['username']}: {reason}")
+        flash(f"{username}: {reason}")
     return answer
 
 
-def open_accounts() -> list[str]:
-    """Return the usernames with an open session in this browser, including the current one."""
-    # The sessions from before there could be several accounts only have the current one.
-    return session.get(ACCOUNTS) or ([session[USERNAME]] if USERNAME in session else [])
+def renew_old_cookie() -> None:
+    """Open a session for each account of a cookie from before version 1.18, so that nobody has to sign in again."""
+    store, now = current_app.config["STORE"], box_now()
+    names = session.pop("accounts", None) or [session[USERNAME]]
+    session[TOKENS] = {name: store.open_session(name, now) for name in names if store.accepts_old_cookie(name, now)}
+
+
+def signed_in_user(username: str) -> sqlite3.Row | None:
+    """Return a user whose session is open in this browser. The cookie is not enough: the session may be closed."""
+    token = session.get(TOKENS, {}).get(username)
+    return current_app.config["STORE"].session_user(username, token, box_now()) if token else None
 
 
 def use_account(username: str) -> None:
     """Make an account the current one, keeping the others open."""
-    accounts = open_accounts()
-    session[ACCOUNTS] = accounts if username in accounts else [*accounts, username]
     session[USERNAME] = username
     # The forms of other tabs still show the previous account, so they must not act on this one.
     session.pop("csrf_token", None)
@@ -188,12 +227,14 @@ def use_account(username: str) -> None:
 
 def close_account() -> Response:
     """Close the session of the current account and go on with another one, if there is any."""
-    others = [name for name in open_accounts() if name != session.get(USERNAME)]
-    if not others:
+    tokens = dict(session.get(TOKENS, {}))
+    if token := tokens.pop(session.get(USERNAME), None):
+        current_app.config["STORE"].close_session(token)
+    if not tokens:
         session.clear()
         return redirect(url_for(SIGN_IN))
-    session[ACCOUNTS] = others
-    use_account(others[-1])
+    session[TOKENS] = tokens
+    use_account(list(tokens)[-1])
     return redirect(url_for(SCHEDULE))
 
 
@@ -216,6 +257,15 @@ def aimharder_down(error: Exception) -> tuple[str, int]:
     return render_template(ERROR_PAGE, title="AimHarder no responde", text=text), requests.codes.bad_gateway
 
 
+@site.errorhandler(Busy)
+def busy(_: Busy) -> tuple[str, int]:
+    """Explain that there are too many people waiting for AimHarder."""
+    LOGGER.warning("Too many people are waiting for AimHarder")
+    text = "No hemos hecho ningún cambio. Espera unos segundos y vuelve a probar."
+    title = "Hay demasiada gente a la vez"
+    return render_template(ERROR_PAGE, title=title, text=text), requests.codes.service_unavailable
+
+
 @site.errorhandler(CSRFError)
 def old_page(error: CSRFError) -> tuple[str, int]:
     """Explain that the form belongs to another session or account."""
@@ -224,6 +274,7 @@ def old_page(error: CSRFError) -> tuple[str, int]:
     return render_template(ERROR_PAGE, title="Vuelve a intentarlo", text=text), requests.codes.bad_request
 
 
+@site.errorhandler(OverflowError)
 @site.errorhandler(requests.codes.bad_request)
 def bad_form(_: Exception) -> tuple[str, int]:
     """Explain that the data of a form makes no sense, which the buttons of the app never send."""
@@ -242,7 +293,7 @@ def sign_in() -> str | Response:
 @site.get("/info")
 def info() -> str:
     """Explain what the app does and which data it stores."""
-    return render_template("info.html", log_days=LOG_KEPT.days)
+    return render_template("info.html", log_days=LOG_KEPT.days, session_unused=SESSION_UNUSED.days)
 
 
 @site.post("/entrar")
@@ -251,8 +302,13 @@ def submit_sign_in() -> Response | tuple[str, int]:
     # AimHarder has to check the same name that identifies the user here, or one could pass for another.
     username, password = request.form["username"].strip().lower(), request.form["password"]
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
+    if not may_sign_in(username):
+        LOGGER.warning("Too many sign-ins")
+        flash(TOO_MANY_SIGN_INS)
+        return render_template(SIGN_IN_PAGE, username=username), requests.codes.too_many_requests
     try:
-        AimHarder(username, password, recorder(store, username))
+        with waiting_for_aimharder():
+            AimHarder(username, password, recorder(store, username))
     except LoginError:
         LOGGER.warning("Sign-in rejected")
         LOGGER.debug(STACK_TRACE, exc_info=True)
@@ -266,17 +322,49 @@ def submit_sign_in() -> Response | tuple[str, int]:
     user_id = store.save_user(username, password)
     watcher.rejected.discard(user_id)
     # Their places in AimHarder are read now, instead of waiting for the next turn.
-    watcher.wake.set()
+    watcher.check_soon([username])
     session.permanent = True
+    tokens = dict(session.get(TOKENS, {}))
+    if old_token := tokens.pop(username, None):
+        store.close_session(old_token)
+    session[TOKENS] = {**tokens, username: store.open_session(username, box_now())}
     use_account(username)
     return redirect(url_for(SCHEDULE))
+
+
+def may_sign_in(username: str) -> bool:
+    """Tell whether an account, and the address it is used from, have not tried to sign in too many times."""
+    config = current_app.config
+    try:
+        address = ip_address(request.remote_addr or "")
+    except ValueError:
+        address = None
+    # Without the address of the person, everyone would share the limit of the proxy, so it does not count.
+    if address and address.is_global:
+        # Whoever has an IPv6 address has at least all those of its network.
+        network = ip_network((address, 64 if address.version == 6 else 32), strict=False)
+        if not config["SIGN_INS_BY_ADDRESS"].allow(str(network)):
+            return False
+    return config["SIGN_INS"].allow(username)
+
+
+@contextmanager
+def waiting_for_aimharder() -> Iterator[None]:
+    """Hold one of the few places to call AimHarder from the website, raising Busy if there is none."""
+    places = current_app.config["WAITING_FOR_AIMHARDER"]
+    if not places.acquire(blocking=False):
+        raise Busy
+    try:
+        yield
+    finally:
+        places.release()
 
 
 @site.post("/cuenta")
 def switch_account() -> Response:
     """Change to another account that is already open in this browser."""
     username = request.form["username"]
-    if username not in open_accounts():
+    if not signed_in_user(username):
         LOGGER.warning("User %s tried to change to an account that is not open", g.user["id"])
         abort(requests.codes.forbidden)
     use_account(username)
@@ -380,11 +468,26 @@ def add_request() -> Response:
         abort(requests.codes.bad_request)
     classes, _ = upcoming_classes(day)
     chosen = next((c for c in classes if c["id"] == class_id), None)
-    if chosen:
-        current_app.config["STORE"].add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
-    else:
+    store = current_app.config["STORE"]
+    if chosen and may_ask(chosen):
+        store.add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
+    elif not chosen:
         flash("Esa clase ya no está disponible. Elige otra en el horario.")
     return go_back()
+
+
+def may_ask(chosen: dict) -> bool:
+    """Tell whether the user may ask for another class, explaining why if not. Each one causes calls to AimHarder."""
+    asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+    # A class that is asked for again does not count twice.
+    wanted = {(r["class_id"], r["starts_at"]) for r in asked if r["status"] == PENDING}
+    if len(wanted - {(chosen["id"], chosen["starts_at"])}) >= MAX_PENDING:
+        flash(TOO_MANY_PENDING)
+        return False
+    if not current_app.config["ASKS"].allow(g.user["username"]):
+        flash(TOO_MANY_ASKS)
+        return False
+    return True
 
 
 @site.post("/reservas/<int:request_id>/quitar")
@@ -416,19 +519,16 @@ def cancel_place(request_id: int) -> str | Response:
         return no_place()
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
-        client = open_session(store, g.user["username"], g.user["password"])
+        with waiting_for_aimharder():
+            answer = give_up(place, "accept_loss" in request.form)
     except LoginError:
         LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
         LOGGER.debug(STACK_TRACE, exc_info=True)
         flash(CANNOT_SIGN_IN)
         return go_back()
-    # The place may have changed since it was read, and AimHarder needs its own number of the booking.
-    classes = client.classes(place["starts_at"].date())
-    item = next((c for c in classes if c["id"] == place["class_id"] and place_status(c)), None)
-    if not item:
-        watcher.wake.set()
+    if answer is None:
+        watcher.check_soon([g.user["username"]])
         return no_place()
-    answer = client.cancel(item["idres"], accept_loss="accept_loss" in request.form)
     state = answer.get("cancelState")
     LOGGER.info("Request %s: cancelState %s", request_id, state)
     if state == TOO_LATE:
@@ -436,11 +536,20 @@ def cancel_place(request_id: int) -> str | Response:
     if state == CANCELLED:
         store.delete_cancelled(g.user["id"], request_id)
         # The watcher may have read the place just before, so it has to look again.
-        watcher.wake.set()
+        watcher.check_soon([g.user["username"]])
         flash("Hemos cancelado tu clase en AimHarder.")
     else:
         flash(quote(answer.get("errorMssg")) or NOT_CANCELLED[place["status"]])
     return go_back()
+
+
+def give_up(place: dict, accept_loss: bool) -> dict | None:
+    """Cancel a place and return what AimHarder answers, or None if the user no longer has it."""
+    client = open_session(current_app.config["STORE"], g.user["username"], g.user["password"])
+    # The place may have changed since it was read, and AimHarder needs its own number of the booking.
+    classes = client.classes(place["starts_at"].date())
+    item = next((c for c in classes if c["id"] == place["class_id"] and place_status(c)), None)
+    return client.cancel(item["idres"], accept_loss=accept_loss) if item else None
 
 
 @panel.get("/")
@@ -583,11 +692,20 @@ def main() -> None:
     key = os.environ["PRIMER_KEY"]
     store = Store(os.environ.get("PRIMER_DB", "primer.db"), key, os.environ["PRIMER_ADMIN"])
     watcher = Watcher(store)
-    for task in (watcher.run, Booker(store, watcher.wake).run):
+    for task in (watcher.run, Booker(store, watcher.check_soon).run):
         Thread(target=run_or_exit, args=(task,), daemon=True).start()
     # The cookie key is derived from the encryption key, so there is only one secret to set up.
     cookie_key = hashlib.sha256(b"cookies" + key.encode()).hexdigest()
-    waitress.serve(create_app(store, watcher, cookie_key), port=PORT)
+    waitress.serve(
+        create_app(store, watcher, cookie_key),
+        port=PORT,
+        threads=THREADS,
+        max_request_body_size=MAX_BODY_BYTES,
+        # The last address is the one that the proxy has seen. The previous ones are written by anyone.
+        trusted_proxy="*",
+        trusted_proxy_count=1,
+        trusted_proxy_headers={"x-forwarded-for"},
+    )
 
 
 if __name__ == "__main__":

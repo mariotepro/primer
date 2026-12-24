@@ -39,5 +39,5 @@ watcher.SETTLE_SECONDS = 0.1
 create_app, web.create_app = web.create_app, without_https
 listener = socket.socket(fileno=int(os.environ["TEST_SOCKET"]))
 serve = web.waitress.serve
-web.waitress.serve = lambda app, port: serve(app, sockets=[listener])
+web.waitress.serve = lambda app, port, **options: serve(app, sockets=[listener], **options)
 web.main()

@@ -2,6 +2,7 @@
 
 import logging
 import time
+from collections.abc import Iterable
 from datetime import date, datetime, timedelta
 from datetime import time as clock
 from threading import Event
@@ -49,29 +50,41 @@ class Watcher:
     def __init__(self, store: Store):
         """Work on the given store."""
         self.store = store
-        # Set it to read AimHarder now instead of waiting for the next turn.
+        # Tells that someone has to be checked without waiting for the next turn, and who.
         self.wake = Event()
+        self.asked: set[str] = set()
         # Users whose stored password no longer works.
         self.rejected: set[int] = set()
 
     def run(self) -> None:
-        """Refresh forever, surviving unexpected errors."""
+        """Refresh forever, surviving unexpected errors: everyone at each turn, and between turns who needs it."""
+        turn = box_now()
         while True:
+            now = box_now()
+            asked = set(self.asked)
+            self.asked -= asked
+            only = asked if now < turn else None
+            if only is None:
+                turn = next_turn(now)
             try:
-                self.refresh()
+                self.refresh(only)
             except Exception as error:
                 LOGGER.warning("Could not refresh: %s", error)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
-            now = box_now()
-            self.wake.wait((next_turn(now) - now).total_seconds())
+            self.wake.wait(max(0.0, (turn - box_now()).total_seconds()))
             self.wake.clear()
             time.sleep(SETTLE_SECONDS)
 
-    def refresh(self) -> None:
-        """Update the schedule with the first user that can sign in, and the places of everyone."""
+    def check_soon(self, usernames: Iterable[str]) -> None:
+        """Ask to read the places of some users now. Reading everyone's would let one user cause too many calls."""
+        self.asked.update(usernames)
+        self.wake.set()
+
+    def refresh(self, only: set[str] | None = None) -> None:
+        """Update the schedule with the first user that can sign in, and the places of everyone or only of some."""
         active = self.store.active_requests(since=box_now())
         schedule_saved = False
-        for user in (u for u in self.store.users() if not u["blocked"]):
+        for user in (u for u in self.store.users() if not u["blocked"] and (only is None or u["username"] in only)):
             placed = [r for r in active if r.user_id == user["id"] and r.status != PENDING]
             schedule_saved = self._check_user(user, placed, schedule_saved)
         self._drop_changed([r for r in active if r.status == PENDING])

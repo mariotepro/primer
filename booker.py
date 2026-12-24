@@ -3,10 +3,10 @@
 import logging
 import sqlite3
 import time
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from threading import Event
 from zoneinfo import ZoneInfo
 
 import requests
@@ -30,7 +30,8 @@ INSIST_FOR = timedelta(minutes=10)
 # AimHarder may reject a good password by mistake. Trying more times could make it block the account.
 MAX_REJECTIONS = 3
 REJECTION_WAIT = timedelta(seconds=10)
-MAX_PARALLEL_CLASSES = 8
+# More than the classes of three days, so that those that keep failing never leave another one without its turn.
+MAX_PARALLEL_CLASSES = 200
 
 RESULTS = {aimharder.BOOKED: BOOKED, aimharder.WAITLISTED: WAITLISTED}
 REASONS = {
@@ -108,8 +109,8 @@ class Round:
 class Booker:
     """Watches the pending requests and books them."""
 
-    def __init__(self, store: Store, round_over: Event):
-        """Take the requests from the given store, and set round_over after booking each class."""
+    def __init__(self, store: Store, round_over: Callable[[set[str]], None]):
+        """Take the requests from the given store, and tell round_over who has been served after each class."""
         self.store = store
         self.round_over = round_over
 
@@ -147,7 +148,9 @@ class Booker:
         """Serve the requests of a class one at a time, so that nobody gets ahead of the admin."""
         now, opens = box_now(), starts_at - OPENS_BEFORE
         progress = Round(insist_until=max(now, opens) + INSIST_FOR, is_late=now > opens)
+        served: set[str] = set()
         while waiting := [r for r in self._due() if (r.class_id, r.starts_at) == (class_id, starts_at)]:
+            served.update(r.username for r in waiting)
             opens_in = (opens - box_now()).total_seconds()
             if box_now() >= starts_at:
                 for request in waiting:
@@ -159,7 +162,7 @@ class Booker:
                 self._serve_next(ready, progress)
             else:
                 time.sleep(POLL_SECONDS)
-        self.round_over.set()
+        self.round_over(served)
 
     def _due(self) -> list[Request]:
         """Return the pending requests whose class is open or about to open."""
