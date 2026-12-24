@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import zlib
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from threading import Thread
@@ -30,12 +31,13 @@ from werkzeug.wrappers import Response
 from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, start_time
 from booker import OPENS_BEFORE, Booker, box_now
 from booker import sign_in as open_session
+from notifier import Notifier
 from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, WAITLISTED, Store
 from watcher import DAYS_AHEAD, Watcher, place_status
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.16"
+VERSION = "1.17"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -515,6 +517,15 @@ def upcoming_classes(day: date) -> tuple[list[dict], datetime | None]:
     return [c for c in timed if c["starts_at"] > box_now()], updated_at
 
 
+def run_or_exit(task: Callable[[], None]) -> None:
+    """Run a task that never ends. If it does, close the app, because Docker starts it again and nobody else would."""
+    try:
+        task()
+    except Exception as error:
+        LOGGER.critical("The app has to start again: %s", error, exc_info=True)
+    os._exit(1)
+
+
 def main() -> None:
     """Start the booker and the website."""
     logging.basicConfig(level=os.environ.get("PRIMER_LOG", "INFO"))
@@ -522,9 +533,10 @@ def main() -> None:
     logging.getLogger("urllib3").setLevel(logging.INFO)
     key = os.environ["PRIMER_KEY"]
     store = Store(os.environ.get("PRIMER_DB", "primer.db"), key, os.environ["PRIMER_ADMIN"])
-    watcher = Watcher(store)
-    Thread(target=watcher.run, daemon=True).start()
-    Thread(target=Booker(store, watcher.wake).run, daemon=True).start()
+    notifier = Notifier(*(os.environ.get(name, "") for name in ("SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD")))
+    watcher = Watcher(store, notifier)
+    for task in (watcher.run, Booker(store, watcher.wake, notifier).run):
+        Thread(target=run_or_exit, args=(task,), daemon=True).start()
     # The cookie key is derived from the encryption key, so there is only one secret to set up.
     cookie_key = hashlib.sha256(b"cookies" + key.encode()).hexdigest()
     waitress.serve(create_app(store, watcher, cookie_key), port=PORT)

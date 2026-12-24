@@ -3,6 +3,7 @@
 import logging
 import secrets
 from datetime import date, datetime
+from operator import itemgetter
 
 import requests
 
@@ -22,6 +23,19 @@ TOO_EARLY = -4
 # cancelState values, also from the website.
 CANCELLED = 1
 TOO_LATE = 2
+
+# Checked in every class, so that the rest of the app can rely on them.
+CLASS_FIELDS = (
+    "id",
+    "timeid",
+    "time",
+    "className",
+    "boxName",
+    "ocupation",
+    "limit",
+    "bookState",
+    "cancelledId",
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -92,13 +106,24 @@ class AimHarder:
     def classes(self, day: date) -> list[dict]:
         """Return the classes of a day. A class id is a weekly slot, so it only identifies a class with its day."""
         params = {"day": day.strftime(DAY_FORMAT), "box": BOX_ID}
-        return self._request("GET", "bookings", params=params)["bookings"]
+        answer = self._request("GET", "bookings", params=params)
+        try:
+            classes = answer["bookings"]
+            for item in classes:
+                itemgetter(*CLASS_FIELDS)(item)
+                start_time(item, day)
+        except (KeyError, TypeError, ValueError):
+            raise ConnectionError("AimHarder ha cambiado la respuesta del horario") from None
+        return classes
 
     def book(self, class_id: int, day: date) -> dict:
         """Ask for a place and return the answer, whose bookState tells the result."""
         # insist=0: when the plan is used up, AimHarder warns instead of charging the class separately.
         data = {"id": class_id, "day": day.strftime(DAY_FORMAT), "insist": 0, "familyId": ""}
-        return self._request(POST, "book", data=data)
+        answer = self._request(POST, "book", data=data)
+        if not isinstance(answer.get("bookState"), int | None) or not isinstance(answer.get("errorMssg"), str | None):
+            raise ConnectionError("AimHarder ha cambiado la respuesta de la reserva")
+        return answer
 
     def cancel(self, booking_id: int, accept_loss: bool) -> dict:
         """Give up a place and return the answer, whose cancelState tells the result.
@@ -113,6 +138,8 @@ class AimHarder:
         response = self.http.request(method, f"{BOX_URL}/api/{action}", timeout=TIMEOUT, **kwargs)
         response.raise_for_status()
         result = response.json()
+        if not isinstance(result, dict):
+            raise ConnectionError("AimHarder ha cambiado sus respuestas")
         if result.get("sessionLost") == 1 or "logout" in result:
             LOGGER.debug("Session expired on %s", action)
             raise SessionExpired("La sesión de AimHarder ha caducado")

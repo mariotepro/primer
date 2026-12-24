@@ -5,17 +5,17 @@ import re
 import runpy
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import requests
 
 from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
-from conftest import ADMIN, BOOKING_ID, box_class
+from conftest import ADMIN, BOOKING_ID, box_class, set_status
 from store import PENALTY_LASTS
 from watcher import DAYS_AHEAD, Watcher
-from web import LATE, VERSION, create_app, day_statuses, hue
+from web import LATE, VERSION, create_app, day_statuses, hue, run_or_exit
 
 NOW = datetime(2027, 1, 4, 12, 0)
 MONDAY = "2027-01-11"
@@ -54,7 +54,7 @@ def watcher(store):
     ]
     for day in (NOW.date(), date.fromisoformat(MONDAY)):
         store.save_schedule(day, classes, NOW)
-    return Watcher(store)
+    return Watcher(store, Mock())
 
 
 @pytest.fixture
@@ -350,7 +350,7 @@ def test_classes_already_asked_for_show_their_status_instead_of_the_button(app, 
     # Data
     client = browser(app)
     ask(client)
-    store.finish(1, status)
+    set_status(store, 1, status)
 
     # Invoke method
     schedule = client.get(HOME, query_string={"dia": MONDAY})
@@ -391,7 +391,7 @@ def test_shows_why_a_request_failed_and_lets_retry_it(app, store):
     # Data
     client = browser(app)
     ask(client)
-    store.finish(1, "failed", "La clase está llena")
+    set_status(store, 1, "failed", "La clase está llena")
 
     # Invoke method
     schedule = client.get(HOME, query_string={"dia": MONDAY})
@@ -447,7 +447,7 @@ def booked(app, store):
     """Browser of a user with a place."""
     client = browser(app)
     ask(client)
-    store.finish(1, "booked")
+    set_status(store, 1, "booked")
     return client
 
 
@@ -555,7 +555,7 @@ def test_a_place_already_lost_in_aimharder_is_not_cancelled(app, store, watcher,
 def test_only_own_places_can_be_cancelled(app, store, box, username, status):
     # Data
     ask(browser(app))
-    store.finish(1, status)
+    set_status(store, 1, status)
     client = browser(app, username)
 
     # Invoke method
@@ -596,7 +596,7 @@ def test_the_pages_know_when_something_has_changed(app, store, page):
 
     # Invoke method
     same = client.get(CHANGES).text
-    store.finish(1, "booked")
+    set_status(store, 1, "booked")
     after_booking = client.get(CHANGES).text
     store.save_schedule(NOW.date() + timedelta(days=DAYS_AHEAD), [], NOW)
     after_reading_the_schedule = client.get(CHANGES).text
@@ -931,6 +931,20 @@ def test_class_types_have_their_own_color():
     assert 0 <= unknown < 360
 
 
+@pytest.mark.parametrize("error", [RuntimeError("roto"), None])
+def test_the_app_closes_if_a_task_that_never_ends_does(error):
+    # Data
+    task = Mock(side_effect=error)
+
+    # Mock methods
+    with patch("web.os._exit") as close:
+        # Invoke method
+        run_or_exit(task)
+
+    # Asserts
+    close.assert_called_once_with(1)
+
+
 def test_main_starts_the_booker_and_the_website(store, monkeypatch):
     # Data
     monkeypatch.setenv("PRIMER_KEY", "A" * 43 + "=")
@@ -944,8 +958,8 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
         runpy.run_module("web", run_name="__main__")
 
     # Asserts
-    targets = [call.kwargs["target"].__qualname__ for call in thread.call_args_list]
-    assert targets == ["Watcher.run", "Booker.run"]
+    tasks = [call.kwargs["args"][0].__qualname__ for call in thread.call_args_list]
+    assert tasks == ["Watcher.run", "Booker.run"]
     assert thread.return_value.start.call_count == 2
     assert serve.call_args.kwargs == {"port": 8000}
     assert not logging.getLogger("urllib3").isEnabledFor(logging.DEBUG)

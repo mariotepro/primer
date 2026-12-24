@@ -8,6 +8,7 @@ Aplicación de reserva por adelantado de clases en Aimharder
    |---|---|
    | `PRIMER_KEY` | La salida de `openssl rand -base64 32 \| tr '+/' '-_'` |
    | `PRIMER_ADMIN` | El correo de AimHarder del administrador: reserva siempre primero y es el único que ve el panel de usuarios (`/admin`) |
+   | `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD` | Opcionales: servidor (puerto 587), dirección y contraseña de la cuenta que envía los avisos por correo. Sin `SMTP_HOST` no se avisa a nadie |
 
    `PRIMER_KEY` cifra las contraseñas guardadas. Si se pierde o cambia, todos los usuarios tienen que volver a entrar.
 

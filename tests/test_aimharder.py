@@ -7,6 +7,7 @@ import pytest
 import requests
 
 from aimharder import BOX_ID, AimHarder, LoginError, SessionExpired, explain
+from conftest import box_class
 
 DAY = date(2027, 1, 7)
 TOKEN = "secret-token"
@@ -96,7 +97,7 @@ def test_session_errors_do_not_show_the_token(http, outcome):
 )
 def test_calls_to_the_box(http, method, arguments, verb, path, sent):
     # Data
-    answer = {"bookings": [{"id": 7}]}
+    answer = {"bookings": [box_class(7, "19", "WOD")]}
     expected = answer["bookings"] if method == "classes" else answer
 
     # Mock methods
@@ -131,6 +132,43 @@ def test_box_errors(http, answer, status, error):
     # Asserts
     with pytest.raises(error):
         client.classes(DAY)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        [],
+        {},
+        {"bookings": None},
+        {"bookings": [{"id": 7}]},
+        {"bookings": ["WOD"]},
+        {"bookings": [{**box_class(7, "19", "WOD"), "timeid": ""}]},
+        {"bookings": [{**box_class(7, "19", "WOD"), "timeid": None}]},
+    ],
+)
+def test_a_schedule_with_another_format_is_a_connection_error(http, answer):
+    # Data
+    client = AimHarder("ana", "clave")
+
+    # Mock methods
+    http.request.return_value = response(answer)
+
+    # Asserts
+    with pytest.raises(ConnectionError, match="AimHarder ha cambiado"):
+        client.classes(DAY)
+
+
+@pytest.mark.parametrize("answer", [[], {"bookState": "1"}, {"bookState": -12, "errorMssg": ["No"]}])
+def test_a_booking_with_another_format_is_a_connection_error(http, answer):
+    # Data
+    client = AimHarder("ana", "clave")
+
+    # Mock methods
+    http.request.return_value = response(answer)
+
+    # Asserts
+    with pytest.raises(ConnectionError, match="AimHarder ha cambiado"):
+        client.book(7, DAY)
 
 
 @pytest.mark.parametrize(

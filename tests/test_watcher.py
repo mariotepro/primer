@@ -7,8 +7,8 @@ import pytest
 import requests
 
 from aimharder import LoginError, SessionExpired
-from conftest import ADMIN, box_class
-from watcher import CHANGED, DAYS_AHEAD, LOST, SETTLE_SECONDS, Watcher, next_turn
+from conftest import ADMIN, box_class, set_status
+from watcher import CHANGED, DAYS_AHEAD, FAILURES_TO_WARN, LOST, SETTLE_SECONDS, Watcher, next_turn
 
 NOW = datetime(2027, 1, 4, 12, 0)
 STARTS = datetime(2027, 1, 7, 19, 0)
@@ -35,7 +35,7 @@ def ask(store, username=ANA, status="pending"):
     """Create the user and a request with the given status."""
     user_id = store.save_user(username, "buena")
     store.add_request(user_id, WOD_ID, WOD, STARTS)
-    store.finish(1, status)
+    set_status(store, 1, status)
     return user_id
 
 
@@ -53,7 +53,7 @@ def test_saves_the_schedule_without_personal_data(store, aimharder):
     aimharder.return_value.classes.side_effect = lambda _: [box_class(WOD_ID, "19", WOD, book_state=1)]
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     [saved], updated_at = store.schedule(DAY)
@@ -68,7 +68,7 @@ def test_everyone_is_checked_but_only_the_admin_reads_the_schedule(store, aimhar
     store.save_user(ADMIN, "buena")
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert [c.args[0] for c in aimharder.call_args_list] == [ADMIN, ANA]
@@ -80,7 +80,7 @@ def test_places_got_in_aimharder_are_shown_until_they_are_left(store, aimharder,
     # Data
     user_id = store.save_user(ANA, "buena")
     luis_id = store.save_user("luis", "buena")
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
 
     # Mock methods
     places = Mock(classes=only_on_day(box_class(WOD_ID, "19", WOD, book_state=book_state)))
@@ -107,7 +107,7 @@ def test_a_class_asked_for_here_and_booked_in_aimharder_is_booked(store, aimhard
     aimharder.return_value.classes.side_effect = only_on_day(box_class(WOD_ID, "19", WOD, book_state=1))
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert result(store, user_id) == ("booked", "")
@@ -116,7 +116,7 @@ def test_a_class_asked_for_here_and_booked_in_aimharder_is_booked(store, aimhard
 def test_an_imported_place_warns_if_the_class_is_cancelled_and_follows_a_new_time(store, aimharder):
     # Data
     user_id = store.save_user(ANA, "buena")
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
 
     # Mock methods
     steps = [
@@ -144,7 +144,7 @@ def test_classes_that_have_started_are_not_recorded(store, aimharder):
     aimharder.return_value.classes.side_effect = lambda day: [box_class(WOD_ID, "10", WOD, book_state=1)]
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     starts = [r.starts_at for r in store.active_requests(since=datetime.min)]
@@ -163,7 +163,7 @@ def test_nothing_is_recorded_for_a_user_deleted_meanwhile(store, aimharder):
     aimharder.return_value.classes.side_effect = delete_user
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert store.active_requests(since=NOW) == []
@@ -174,7 +174,7 @@ def test_another_user_reads_the_schedule_if_the_first_fails(store, aimharder, er
     # Data
     store.save_user(ADMIN, "buena")
     store.save_user(ANA, "buena")
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
 
     # Mock methods
     aimharder.side_effect = [error, aimharder.return_value]
@@ -203,7 +203,7 @@ def test_attempts_to_read_the_schedule_are_logged(store, aimharder, error, detai
     aimharder.side_effect = [error, aimharder.return_value]
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     log = [(e["happened_at"], e["username"], e["status"], e["detail"]) for e in store.log(bookings=False)]
@@ -220,7 +220,7 @@ def test_errors_checking_bookings_are_not_logged_as_downloads(store, aimharder, 
     aimharder.side_effect = [aimharder.return_value, error]
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert [e["status"] for e in store.log(bookings=False)] == ["downloaded"]
@@ -229,7 +229,7 @@ def test_errors_checking_bookings_are_not_logged_as_downloads(store, aimharder, 
 def test_rejected_password_is_remembered_until_it_works(store, aimharder):
     # Data
     user_id = store.save_user(ANA, "buena")
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
 
     # Mock methods
     aimharder.side_effect = [LoginError, aimharder.return_value]
@@ -247,7 +247,7 @@ def test_rejected_password_is_remembered_until_it_works(store, aimharder):
 def test_a_password_changed_meanwhile_is_not_rejected(store, aimharder):
     # Data
     store.save_user(ANA, "vieja")
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
 
     # Mock methods
     def reject_old_password(username, _):
@@ -266,7 +266,7 @@ def test_a_password_changed_meanwhile_is_not_rejected(store, aimharder):
 def test_a_user_deleted_meanwhile_is_not_rejected(store, aimharder):
     # Data
     user_id = store.save_user(ANA, "buena")
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
 
     # Mock methods
     def delete_user(*_):
@@ -288,7 +288,7 @@ def test_blocked_users_are_not_signed_in(store, aimharder):
     store.set_blocked(user_id, True)
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     aimharder.assert_not_called()
@@ -313,7 +313,7 @@ def test_bookings_follow_aimharder(store, aimharder, before, item, after):
     aimharder.return_value.classes.side_effect = only_on_day(item)
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert result(store, user_id) == after
@@ -324,7 +324,7 @@ def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     user_id = ask(store, status="booked")
     other_day = datetime(2027, 1, 14, 19, 0)
     store.add_request(user_id, WOD_ID, WOD, other_day)
-    store.finish(2, "booked")
+    set_status(store, 2, "booked")
 
     # Mock methods
     aimharder.return_value.classes.side_effect = lambda day: [
@@ -332,7 +332,7 @@ def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     ]
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     statuses = [r["status"] for r in store.user_requests(user_id, since=NOW)]
@@ -347,7 +347,7 @@ def test_an_empty_answer_does_not_drop_the_booking(store, aimharder):
     aimharder.return_value.classes.side_effect = lambda _: []
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert result(store, user_id) == ("booked", "")
@@ -370,7 +370,7 @@ def test_pending_requests_of_changed_classes_fail(store, aimharder, classes, aft
     aimharder.return_value.classes.side_effect = lambda _: classes
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert result(store, user_id) == after
@@ -384,16 +384,95 @@ def test_pending_requests_are_kept_while_there_is_no_schedule(store, aimharder):
     aimharder.side_effect = requests.Timeout
 
     # Invoke method
-    Watcher(store).refresh()
+    Watcher(store, Mock()).refresh()
 
     # Asserts
     assert store.schedule(date(2027, 1, 7)) is None
     assert result(store, user_id) == ("pending", "")
 
 
+@pytest.mark.parametrize(
+    ("status", "item", "reason"),
+    [
+        ("booked", box_class(WOD_ID, "19", WOD), LOST),
+        ("pending", box_class(WOD_ID, "20", WOD), CHANGED),
+        ("booked", box_class(WOD_ID, "19", WOD, book_state=1), None),
+    ],
+)
+def test_a_lost_class_is_told_once(store, aimharder, status, item, reason):
+    # Data
+    ask(store, status=status)
+    notifier = Mock()
+    watcher = Watcher(store, notifier)
+
+    # Mock methods
+    aimharder.return_value.classes.side_effect = only_on_day(item)
+
+    # Invoke method
+    watcher.refresh()
+    watcher.refresh()
+
+    # Asserts
+    told = [call.args for call in notifier.class_failed.call_args_list]
+    assert told == ([(ANA, WOD, STARTS, reason)] if reason else [])
+
+
+def test_a_change_made_by_the_user_meanwhile_is_not_told(store, aimharder):
+    # Data
+    ask(store)
+    [request] = store.active_requests(since=NOW)
+    store.remove_request(request.user_id, request.id)
+    notifier = Mock()
+
+    # Invoke method
+    Watcher(store, notifier)._fail(request, LOST)
+
+    # Asserts
+    notifier.class_failed.assert_not_called()
+
+
+def test_a_rejected_password_is_told_once(store, aimharder):
+    # Data
+    store.save_user(ANA, "buena")
+    notifier = Mock()
+    watcher = Watcher(store, notifier)
+
+    # Mock methods
+    aimharder.side_effect = LoginError
+
+    # Invoke method
+    watcher.refresh()
+    watcher.refresh()
+
+    # Asserts
+    assert [call.args[0] for call in notifier.send.call_args_list] == [ANA]
+
+
+def test_the_admin_is_told_once_that_aimharder_does_not_answer(store, aimharder):
+    # Data
+    store.save_user(ANA, "buena")
+    notifier = Mock()
+    watcher = Watcher(store, notifier)
+    works = aimharder.return_value
+
+    # Mock methods
+    failure = [requests.Timeout()]
+    aimharder.side_effect = [*failure * (FAILURES_TO_WARN - 1), works, *failure * (FAILURES_TO_WARN + 1)]
+
+    # Invoke method
+    told = []
+    for _ in range(2 * FAILURES_TO_WARN + 1):
+        watcher.refresh()
+        told.append(notifier.send.call_count)
+
+    # Asserts
+    assert told == [0] * (2 * FAILURES_TO_WARN - 1) + [1, 1]
+    assert notifier.send.call_args.args[0] == ADMIN
+
+
 def test_run_waits_between_turns_and_survives_errors(store):
     # Data
-    watcher = Watcher(store)
+    watcher = Watcher(store, Mock())
     watcher.wake = Mock()
 
     # Mock methods

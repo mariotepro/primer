@@ -4,6 +4,7 @@ import logging
 import sqlite3
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from threading import Event
 from zoneinfo import ZoneInfo
@@ -13,6 +14,7 @@ from cryptography.fernet import InvalidToken
 
 import aimharder
 from aimharder import AimHarder, LoginError, SessionExpired, explain
+from notifier import Notifier
 from store import BOOKED, FAILED, PENDING, WAITLISTED, Request, Store
 
 BOX_TIMEZONE = ZoneInfo("Europe/Madrid")
@@ -24,6 +26,9 @@ RETRY_SECONDS = 2
 # After this many errors a request lets the others go ahead and is retried more slowly.
 MAX_ERRORS = 5
 SLOW_RETRY_SECONDS = 30
+# AimHarder may reject a good password by mistake. Trying more times could make it block the account.
+MAX_REJECTIONS = 3
+REJECTION_WAIT = timedelta(seconds=10)
 MAX_PARALLEL_CLASSES = 8
 
 RESULTS = {aimharder.BOOKED: BOOKED, aimharder.WAITLISTED: WAITLISTED}
@@ -59,21 +64,39 @@ def sign_in(store: Store, username: str, encrypted_password: bytes) -> AimHarder
     return AimHarder(username, password)
 
 
+@dataclass
+class Round:
+    """What has happened so far while booking a class."""
+
+    sessions: dict[str, AimHarder] = field(default_factory=dict)
+    # Errors in a row of each request.
+    errors: dict[int, int] = field(default_factory=dict)
+    # When AimHarder rejected the password of each user.
+    rejections: dict[str, list[datetime]] = field(default_factory=dict)
+
+    def ready(self, waiting: list[Request]) -> list[Request]:
+        """Leave out the users whose password has just been rejected, so that the others do not wait for them."""
+        latest = box_now() - REJECTION_WAIT
+        return [r for r in waiting if r.username not in self.rejections or self.rejections[r.username][-1] <= latest]
+
+
 class Booker:
     """Watches the pending requests and books them."""
 
-    def __init__(self, store: Store, round_over: Event):
+    def __init__(self, store: Store, round_over: Event, notifier: Notifier):
         """Take the requests from the given store, and set round_over after booking each class."""
         self.store = store
+        self.notifier = notifier
         self.round_over = round_over
 
     def run(self) -> None:
         """Book forever. Each class has its own thread, so classes opening together do not wait for each other."""
         running: dict[ClassKey, Future] = {}
-        with ThreadPoolExecutor(max_workers=MAX_PARALLEL_CLASSES) as pool:
-            while True:
-                self._start_due_classes(pool, running)
-                time.sleep(POLL_SECONDS)
+        # Without "with", which would wait for the classes being booked before letting an error out.
+        pool = ThreadPoolExecutor(max_workers=MAX_PARALLEL_CLASSES)
+        while True:
+            self._start_due_classes(pool, running)
+            time.sleep(POLL_SECONDS)
 
     def _start_due_classes(self, pool: ThreadPoolExecutor, running: dict[ClassKey, Future]) -> None:
         """Start the classes about to open that are not already being booked."""
@@ -98,18 +121,19 @@ class Booker:
 
     def book_class(self, class_id: int, starts_at: datetime) -> None:
         """Serve the requests of a class one at a time, so that nobody gets ahead of the admin."""
-        sessions: dict[str, AimHarder] = {}
-        errors: dict[int, int] = {}
+        progress = Round()
         while waiting := [r for r in self._due() if (r.class_id, r.starts_at) == (class_id, starts_at)]:
             opens_in = (starts_at - OPENS_BEFORE - box_now()).total_seconds()
             if box_now() >= starts_at:
                 for request in waiting:
                     self._finish(request, FAILED, "La clase ha empezado sin poder reservarla")
             elif opens_in > 0:
-                self._prepare(waiting, sessions)
+                self._prepare(progress.ready(waiting), progress)
                 time.sleep(min(POLL_SECONDS, opens_in))
+            elif ready := progress.ready(waiting):
+                self._serve_next(ready, progress)
             else:
-                self._serve_next(waiting, sessions, errors)
+                time.sleep(POLL_SECONDS)
         self.round_over.set()
 
     def _due(self) -> list[Request]:
@@ -117,37 +141,40 @@ class Booker:
         now = box_now()
         return self.store.pending(now + OPENS_BEFORE + PREPARE_BEFORE, now)
 
-    def _prepare(self, waiting: list[Request], sessions: dict[str, AimHarder]) -> None:
+    def _prepare(self, waiting: list[Request], progress: Round) -> None:
         """Sign in the users ahead of the opening time."""
         for request in waiting:
             try:
-                self._session(request, sessions)
+                self._session(request, progress)
             except LoginError as error:
-                self._fail(request, error)
+                self._reject_sign_in(request, progress, error)
             except (requests.RequestException, ConnectionError) as error:
                 LOGGER.warning("Could not prepare request %s: %s", request.id, type(error).__name__)
                 LOGGER.debug(STACK_TRACE, exc_info=True)
 
-    def _session(self, request: Request, sessions: dict[str, AimHarder]) -> AimHarder:
+    def _session(self, request: Request, progress: Round) -> AimHarder:
         """Return the user's session, signing in if there is none."""
-        if request.username not in sessions:
-            sessions[request.username] = sign_in(self.store, request.username, request.encrypted_password)
-        return sessions[request.username]
+        if request.username not in progress.sessions:
+            client = sign_in(self.store, request.username, request.encrypted_password)
+            progress.sessions[request.username] = client
+            progress.rejections.pop(request.username, None)
+        return progress.sessions[request.username]
 
-    def _serve_next(self, waiting: list[Request], sessions: dict[str, AimHarder], errors: dict[int, int]) -> None:
+    def _serve_next(self, waiting: list[Request], progress: Round) -> None:
         """Try the first request that is not stuck in errors, and wait if it has to be repeated."""
+        errors = progress.errors
         ready = [r for r in waiting if errors.get(r.id, 0) < MAX_ERRORS]
         # When all are stuck, the one with fewest errors goes first, so that they take turns.
         request = ready[0] if ready else min(waiting, key=lambda r: errors[r.id])
         try:
-            finished = self._attempt(request, sessions, check_first=request.id in errors)
+            finished = self._attempt(request, progress, check_first=request.id in errors)
             # Only errors in a row count.
             errors.pop(request.id, None)
         except LoginError as error:
-            self._fail(request, error)
+            self._reject_sign_in(request, progress, error)
             finished = True
         except (SessionExpired, requests.RequestException, ConnectionError) as error:
-            sessions.pop(request.username, None)
+            progress.sessions.pop(request.username, None)
             errors[request.id] = errors.get(request.id, 0) + 1
             LOGGER.warning("Error %s in request %s: %s", errors[request.id], request.id, type(error).__name__)
             LOGGER.debug(STACK_TRACE, exc_info=True)
@@ -156,9 +183,9 @@ class Booker:
         if not finished:
             time.sleep(RETRY_SECONDS if ready else SLOW_RETRY_SECONDS)
 
-    def _attempt(self, request: Request, sessions: dict[str, AimHarder], check_first: bool) -> bool:
+    def _attempt(self, request: Request, progress: Round, check_first: bool) -> bool:
         """Try to book and record the result. Return False if the class is not open yet."""
-        client = self._session(request, sessions)
+        client = self._session(request, progress)
         day = request.starts_at.date()
         state = None
         if check_first:
@@ -176,7 +203,10 @@ class Booker:
             if code == aimharder.BOOKED:
                 self.store.end_penalty(request.username)
         else:
-            reason = REASONS.get(code) or answer.get("errorMssg") or f"Respuesta desconocida: {code}"
+            reason = REASONS.get(code) or answer.get("errorMssg")
+            if not reason:
+                # It may be a passing failure, so the class is not given up.
+                raise ConnectionError(f"Respuesta desconocida: {code}")
             self._reject(request, reason.replace("<br>", " "))
         return True
 
@@ -189,13 +219,20 @@ class Booker:
         else:
             self._finish(request, FAILED, f"{reason}. La penalización acaba después de la clase")
 
-    def _fail(self, request: Request, error: LoginError) -> None:
-        """Record a request that cannot go on without the user signing in again."""
-        LOGGER.warning("Request %s failed: %s", request.id, error)
+    def _reject_sign_in(self, request: Request, progress: Round, error: LoginError) -> None:
+        """Record that a user could not sign in, and give up when it has happened several times."""
+        rejections = progress.rejections.setdefault(request.username, [])
+        rejections.append(box_now())
+        LOGGER.warning("Rejection %s in request %s: %s", len(rejections), request.id, error)
         LOGGER.debug(STACK_TRACE, exc_info=True)
-        self._finish(request, FAILED, str(error))
+        if len(rejections) >= MAX_REJECTIONS:
+            self._finish(request, FAILED, str(error))
+        else:
+            self.store.log_booking(box_now(), request, PENDING, str(error))
 
     def _finish(self, request: Request, status: str, detail: str = "") -> None:
-        """Record the result of a request, also in the log."""
-        self.store.finish(request.id, status, detail)
+        """Record the result of a request, also in the log, and tell the user if it failed."""
+        finished = self.store.finish(request, status, detail)
         self.store.log_booking(box_now(), request, status, detail)
+        if finished and status == FAILED:
+            self.notifier.class_failed(request.username, request.class_name, request.starts_at, detail)
