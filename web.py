@@ -43,7 +43,7 @@ from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_stat
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.20"
+VERSION = "1.21"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40

@@ -7,20 +7,19 @@ from unittest.mock import Mock, patch
 import pytest
 import requests
 
-from aimharder import BOX_ID, AimHarder, LoginError, SessionExpired, explain
+from aimharder import BOX_ID, SESSION_COOKIE, AimHarder, LoginError, SessionExpired, explain
 from conftest import box_class
 
 DAY = date(2027, 1, 7)
-TOKEN = "secret-token"
-LOGIN_ANSWER = {"data": {"auth": {"refreshToken": TOKEN}}}
 
 
-def response(answer=None, status=200):
-    """Real response object with the given JSON and status."""
+def response(answer=None, status=200, cookies=None):
+    """Real response object with the given JSON, status and cookies."""
     result = requests.Response()
     result.status_code = status
     result.json = Mock(return_value=answer)
     result._content = json.dumps(answer).encode()
+    result.cookies.update(cookies or {})
     return result
 
 
@@ -29,21 +28,19 @@ def http():
     """Mocked HTTP session that accepts the sign-in."""
     with patch("aimharder.requests.Session") as session:
         session.return_value.headers = {}
-        session.return_value.post.return_value = response(LOGIN_ANSWER)
-        session.return_value.get.return_value = response()
+        session.return_value.post.return_value = response(cookies={SESSION_COOKIE: "secret"})
         yield session.return_value
 
 
-def test_sign_in_opens_the_session_with_the_token(http):
+def test_sign_in_opens_the_session(http):
     # Invoke method
     AimHarder("ana", "clave", Mock())
 
     # Asserts
     credentials = http.post.call_args.kwargs["json"]
-    params = http.get.call_args.kwargs["params"]
     assert (credentials["username"], credentials["password"]) == ("ana", "clave")
-    assert params["token"] == TOKEN
-    assert params["fingerprint"] == credentials["fingerprint"]
+    assert credentials["fingerprint"]
+    http.get.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -52,7 +49,7 @@ def test_sign_in_opens_the_session_with_the_token(http):
         (None, 401, LoginError),
         (None, 500, requests.HTTPError),
         ({}, 200, ConnectionError),
-        ({"data": None}, 200, ConnectionError),
+        ({"data": {"auth": {"refreshToken": "token"}}}, 200, ConnectionError),
     ],
 )
 def test_sign_in_rejected(http, answer, status, error):
@@ -67,25 +64,12 @@ def test_sign_in_rejected(http, answer, status, error):
 
 def test_sign_in_answer_that_is_not_json(http):
     # Mock methods
-    http.post.return_value.json.side_effect = requests.JSONDecodeError("", "", 0)
+    http.post.return_value = response()
+    http.post.return_value._content = b"<html></html>"
 
     # Asserts
     with pytest.raises(ConnectionError):
         AimHarder("ana", "clave", Mock())
-
-
-@pytest.mark.parametrize("outcome", [requests.ConnectionError(f"/setrefresh?token={TOKEN}"), response(status=500)])
-def test_session_errors_do_not_show_the_token(http, outcome):
-    # Mock methods
-    http.get.side_effect = [outcome]
-
-    # Invoke method
-    with pytest.raises(ConnectionError) as raised:
-        AimHarder("ana", "clave", Mock())
-
-    # Asserts
-    assert TOKEN not in str(raised.value)
-    assert raised.value.__suppress_context__ or raised.value.__context__ is None
 
 
 @pytest.mark.parametrize(
@@ -207,19 +191,19 @@ def test_a_rejected_sign_in_only_records_its_code(http):
     record.assert_called_once_with("login", "", "LoginError: 401")
 
 
-def test_a_session_that_does_not_open_is_not_recorded_with_the_previous_answer(http):
+def test_a_sign_in_without_an_answer_is_recorded(http):
     # Data
     record = Mock()
 
     # Mock methods
-    http.get.side_effect = requests.Timeout
+    http.post.side_effect = requests.Timeout
 
     # Invoke method
-    with pytest.raises(ConnectionError):
+    with pytest.raises(requests.Timeout):
         AimHarder("ana", "clave", record)
 
     # Asserts
-    record.assert_called_once_with("login", "", "ConnectionError: no answer")
+    record.assert_called_once_with("login", "", "Timeout: no answer")
 
 
 @pytest.mark.parametrize("answer", [[], {"bookState": "1"}, {"bookState": -12, "errorMssg": ["No"]}])

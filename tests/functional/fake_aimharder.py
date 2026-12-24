@@ -8,6 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Event, Lock, Thread
 from urllib.parse import parse_qs, urlsplit
 
+from aimharder import SESSION_COOKIE
+
 OPENS_BEFORE = timedelta(days=3)
 BOOKED, WAITLISTED, TOO_EARLY = 1, 0, -4
 WOD, CORE = 1, 2
@@ -110,13 +112,10 @@ class Handler(BaseHTTPRequestHandler):
         """Keep the output of the tests clean."""
 
     def do_GET(self):
-        """Open the session or answer the classes."""
+        """Answer the classes."""
         url = urlsplit(self.path)
         form = {name: values[0] for name, values in parse_qs(url.query).items()}
-        if url.path == "/setrefresh":
-            self.answer({}, cookie=form["token"])
-        else:
-            self.act("classes", self.box.classes, form)
+        self.act("classes", self.box.classes, form)
 
     def do_POST(self):
         """Sign in, book or cancel."""
@@ -136,11 +135,11 @@ class Handler(BaseHTTPRequestHandler):
         if self.box.passwords.get(user) != form["password"]:
             self.answer({}, status=401)
         else:
-            self.answer({"data": {"auth": {"refreshToken": user}}})
+            self.answer({}, cookie=user)
 
     def act(self, name, action, form):
         """Do what a signed-in user asks for, or what is planned to go wrong."""
-        user = SimpleCookie(self.headers["Cookie"])["session"].value
+        user = SimpleCookie(self.headers["Cookie"])[SESSION_COOKIE].value
         if not self.fault(user, name, lambda: action(user, form)):
             with self.box.lock:
                 result = action(user, form)
@@ -178,7 +177,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         if cookie:
-            self.send_header("Set-Cookie", f"session={cookie}; Path=/")
+            self.send_header("Set-Cookie", f"{SESSION_COOKIE}={cookie}; Path=/")
         if location:
             self.send_header("Location", location)
         self.end_headers()
