@@ -12,7 +12,7 @@
   <li class="colored" style="--hue: {{ item.class_name | hue }}">
     {{ description(item) }}
     {% if item.status == "missing" %}
-    <a class="button secondary" href="{{ url_for('site.schedule', dia=item.starts_at.date()) }}" aria-label="Ver el horario del {{ item.starts_at.strftime('%d/%m') }}">Ver día</a>
+    <a class="button secondary" href="{{ url_for('site.schedule', dia=item.starts_at.date()) }}" aria-label="Ver día {{ item.starts_at.strftime('%d/%m') }}">Ver día</a>
     {% else %}{{ choices(item) }}{% endif %}
   </li>
   {% endfor %}
