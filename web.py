@@ -38,12 +38,13 @@ from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired
 from booker import OPENS_BEFORE, Booker, box_now, recorder
 from booker import sign_in as open_session
 from limits import WINDOW_MINUTES, Limiter
-from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, SESSION_LASTS, SESSION_UNUSED, WAITLISTED, Store
+from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, SESSION_LASTS, SESSION_UNUSED, WAITLISTED, Slot, Store
 from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_status
+from weekly import missing_days, plan_fixed, typical_classes
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.22"
+VERSION = "2.0"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -59,6 +60,8 @@ MAX_ASKS = 100
 MAX_CANCELS = 30
 # Two a day in all the days of the schedule.
 MAX_PENDING = 30
+# Two a day, too.
+MAX_FIXED = 14
 # The prefix makes browsers reject the cookies that other websites of the same domain could set.
 COOKIE = "__Host-primer"
 # Name until version 1.18. The sessions end after a year, so from January 2028 this can go.
@@ -97,6 +100,7 @@ TOKENS = "tokens"
 CLASS_TYPES = "class_types"
 SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
+FIXED_CLASSES = "site.fixed_classes"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
 ERROR_PAGE = "error.html"
@@ -124,6 +128,7 @@ TOO_MANY_CANCELS = (
     "o cancela en AimHarder."
 )
 TOO_MANY_PENDING = f"Ya tienes {MAX_PENDING} clases programadas, que es el máximo. Quita alguna para programar otra."
+TOO_MANY_FIXED = f"Ya tienes {MAX_FIXED} clases fijas, que es el máximo. Quita alguna para fijar otra."
 WRONG_SIGN_IN = "El correo o la contraseña no son correctos. Revísalos y vuelve a probar."
 CANNOT_SIGN_IN = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
 # Titles of the notice when all its classes were lost for the same reason.
@@ -499,7 +504,7 @@ def delete_account() -> Response:
 def schedule() -> str:
     """Show the classes of the chosen day and how the requests of every day are going."""
     now = box_now()
-    days = [now.date() + timedelta(days=n) for n in range(DAYS_AHEAD)]
+    days = schedule_days(now)
     day = next((d for d in days if d.isoformat() == request.args.get("dia")), days[0])
     classes, updated_at = upcoming_classes(day)
     if not updated_at:
@@ -530,9 +535,106 @@ def my_classes() -> str:
     """Show the classes that the user has asked for and have not started."""
     now = box_now()
     asked = classes_of(g.user["id"], now)
+    missing = missing_days(current_app.config["STORE"], g.user, schedule_days(now), asked, now)
     return render_template(
-        "my_classes.html", asked=asked, opens_before=OPENS_BEFORE, state=shown_state(asked, now), now=now
+        "my_classes.html",
+        asked=sorted(asked + missing, key=lambda r: r["starts_at"]),
+        opens_before=OPENS_BEFORE,
+        state=shown_state(asked, now),
+        now=now,
     )
+
+
+@site.get("/clases-fijas")
+def fixed_classes() -> str:
+    """Show the classes of a normal week, to choose those that are booked every week."""
+    now = box_now()
+    weekday_shown = request.args.get("dia", type=int)
+    if weekday_shown not in range(len(WEEKDAYS)):
+        weekday_shown = now.weekday()
+    asked, fixed = classes_of(g.user["id"], now), current_app.config["STORE"].fixed_classes(g.user["id"])
+    typical = {n: typical_classes(current_app.config["STORE"], g.user, dates_of(n, now)) for n in range(7)}
+    if not any(typical.values()):
+        # Reading it may have failed, and the next turn may be hours away.
+        current_app.config["WATCHER"].check_if_missing(g.user["username"])
+    class_types = sorted({c["className"] for classes in typical.values() for c in classes})
+    chosen_types = set(class_types) & set(session.get(CLASS_TYPES, []))
+    classes = [c for c in typical[weekday_shown] if not chosen_types or c["className"] in chosen_types]
+    listed = {c["slot"] for c in typical[weekday_shown]}
+    # Those that the box has removed are still shown, or they could not be dropped.
+    classes += [{"slot": slot} for slot in fixed if slot.weekday == weekday_shown and slot not in listed]
+    return render_template(
+        "fixed_classes.html",
+        weekdays=WEEKDAYS,
+        day=weekday_shown,
+        classes=sorted(classes, key=lambda c: c["slot"]),
+        class_types=class_types,
+        chosen_types=chosen_types,
+        fixed=fixed,
+        next_dates=next_dates(asked),
+        state=shown_state(asked, now),
+    )
+
+
+@site.post("/clases-fijas")
+def fix_class() -> Response:
+    """Want a class every week. It has to be one of the typical week."""
+    store, slot, now = current_app.config["STORE"], form_slot(), box_now()
+    fixed = store.fixed_classes(g.user["id"])
+    if slot not in {c["slot"] for c in typical_classes(store, g.user, dates_of(slot.weekday, now))}:
+        flash("Esa clase ya no está en el horario. Elige otra.")
+    elif slot not in fixed and len(fixed) >= MAX_FIXED:
+        flash(TOO_MANY_FIXED)
+    else:
+        store.fix_class(g.user["id"], slot)
+        plan_fixed(store, g.user, schedule_days(now), now)
+    return redirect(url_for(FIXED_CLASSES, dia=slot.weekday))
+
+
+@site.post("/clases-fijas/quitar")
+def unfix_class() -> Response:
+    """Stop wanting a class every week."""
+    slot = form_slot()
+    stop_fixing(slot)
+    return redirect(url_for(FIXED_CLASSES, dia=slot.weekday))
+
+
+def form_slot() -> Slot:
+    """Return the class of the typical week that a form names."""
+    try:
+        return Slot(int(request.form["weekday"]), request.form["hour"], request.form["class_name"])
+    except ValueError:
+        LOGGER.warning("User %s chose a fixed class with impossible data", g.user["id"])
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+        abort(requests.codes.bad_request)
+
+
+def stop_fixing(slot: Slot) -> None:
+    """Drop a fixed class and its requests, telling which places the user still has."""
+    now = box_now()
+    current_app.config["STORE"].unfix_class(g.user["id"], slot, now)
+    kept = [r["starts_at"] for r in classes_of(g.user["id"], now) if Slot.of(r["class_name"], r["starts_at"]) == slot]
+    if kept:
+        dates = " y ".join(f"{day:%d/%m}" for day in kept)
+        flash(f"Ya no es una clase fija, pero no hemos cancelado la del {dates}. Si no vas a ir, cancélala.")
+
+
+def next_dates(asked: list[dict]) -> dict[Slot, datetime]:
+    """Return when is the next class of each slot, leaving out those that could not be booked."""
+    # The first one of each slot stays, so it goes at the end.
+    return {
+        Slot.of(r["class_name"], r["starts_at"]): r["starts_at"] for r in reversed(asked) if r["status"] != FAILED
+    }
+
+
+def schedule_days(now: datetime) -> list[date]:
+    """Return the days that the website shows."""
+    return [now.date() + timedelta(days=n) for n in range(DAYS_AHEAD)]
+
+
+def dates_of(weekday_wanted: int, now: datetime) -> list[date]:
+    """Return the next dates of a weekday."""
+    return [day for day in schedule_days(now) if day.weekday() == weekday_wanted]
 
 
 @site.get("/cambios")
@@ -546,7 +648,8 @@ def changes() -> str:
 def filter_class_types() -> Response:
     """Show only the chosen types, or all if there are none. They are remembered with the session."""
     session[CLASS_TYPES] = request.form.getlist("class_type")
-    return redirect(url_for(SCHEDULE, dia=request.form["day"]))
+    page = FIXED_CLASSES if "fixed" in request.form else SCHEDULE
+    return redirect(url_for(page, dia=request.form["day"]))
 
 
 @site.post("/reservas")
@@ -582,10 +685,23 @@ def may_ask(chosen: dict) -> bool:
     return True
 
 
+@site.get("/reservas/<int:request_id>/quitar")
+def confirm_remove(request_id: int) -> str | Response:
+    """Ask whether to drop only this day of a fixed class or all of them."""
+    item = next((r for r in classes_of(g.user["id"], box_now()) if r["id"] == request_id), None)
+    if not item or not item["fixed"] or item["status"] not in (PENDING, FAILED):
+        return go_back()
+    return render_template("remove.html", item=item)
+
+
 @site.post("/reservas/<int:request_id>/quitar")
 def remove_request(request_id: int) -> Response:
-    """Drop a request that has no place in AimHarder."""
-    current_app.config["STORE"].remove_request(g.user["id"], request_id)
+    """Drop a request that has no place in AimHarder or, if it is of a fixed class, those of every week."""
+    item = next((r for r in classes_of(g.user["id"], box_now()) if r["id"] == request_id), None)
+    if item and "every_week" in request.form:
+        stop_fixing(Slot.of(item["class_name"], item["starts_at"]))
+    else:
+        current_app.config["STORE"].remove_request(g.user["id"], request_id)
     return go_back()
 
 
@@ -728,11 +844,16 @@ def go_back() -> Response:
 
 
 def classes_of(user_id: int, now: datetime) -> list[dict]:
-    """Return the upcoming classes of a user, telling which ones are being booked at this moment."""
-    asked = current_app.config["STORE"].user_requests(user_id, since=now)
+    """Return the upcoming classes of a user, telling which ones are fixed and which are being booked right now."""
+    store = current_app.config["STORE"]
+    fixed = store.fixed_classes(user_id)
     return [
-        {**r, "trying": r["status"] == PENDING and now >= (r["retry_at"] or r["starts_at"] - OPENS_BEFORE)}
-        for r in asked
+        {
+            **r,
+            "fixed": Slot.of(r["class_name"], r["starts_at"]) in fixed,
+            "trying": r["status"] == PENDING and now >= (r["retry_at"] or r["starts_at"] - OPENS_BEFORE),
+        }
+        for r in store.user_requests(user_id, since=now)
     ]
 
 
@@ -746,7 +867,7 @@ def failures_title(reasons: set[str]) -> str:
 
 def own_place(request_id: int) -> dict | None:
     """Return a class in which the user has a place or is waiting for one, or None if it is not one of those."""
-    asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+    asked = classes_of(g.user["id"], box_now())
     return next((r for r in asked if r["id"] == request_id and r["status"] in (BOOKED, WAITLISTED)), None)
 
 

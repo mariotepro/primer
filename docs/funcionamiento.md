@@ -78,7 +78,7 @@ stateDiagram-v2
     state "Reservada" as R
     state "En lista de espera" as E
     state "No reservada" as N
-    [*] --> P: Programar o Reservar
+    [*] --> P: Programar, Reservar o clase fija
     [*] --> R: plaza conseguida fuera de Prímer
     [*] --> E: en espera fuera de Prímer
     P --> R: AimHarder da la plaza
@@ -110,11 +110,24 @@ flowchart TD
     H -->|Sí| I["Pasa a no reservada y se le avisa"]
     H -->|No| K["Le avisa de sus clases programadas<br>que se han anulado o han cambiado de hora"]
     I --> K
-    K --> J["Sigue con el siguiente usuario"]
+    K --> L["Programa los días nuevos<br>de sus clases fijas"]
+    L --> J["Sigue con el siguiente usuario"]
     D --> J
 ```
 
 Cada usuario tiene su propio horario, porque AimHarder enseña unas clases u otras según la tarifa. Si no se puede leer el de alguien, se le sigue enseñando el último que se leyó con su cuenta, nunca el de otro. Si no tiene ninguno, se vuelve a intentar cada vez que abre el horario.
+
+## Las clases fijas
+
+Una clase fija es la que alguien quiere todas las semanas, por ejemplo el WOD de los martes a las 7:30. Se reconoce por el día de la semana, la hora y el tipo, no por el número de AimHarder, que el box puede cambiar. El código está en `weekly.py`.
+
+- **Semana tipo:** para cada día de la semana se enseña, de las fechas que ya están en el horario del usuario, la que tiene más clases. Así no sale un festivo. Si empatan, la última.
+- **Programar:** el vigilante programa cada fecha en cuanto aparece en el horario, unos 15 días antes. Desde ahí es una clase programada como las demás, con su mismo turno: primero el administrador y luego por orden de petición.
+- **Una sola vez:** cada fecha se programa una vez, y queda anotada en la tabla `planned`. Si el usuario la quita o cancela la plaza, no se vuelve a pedir. Las demás semanas siguen.
+- **Clases ya abiertas:** no se reservan solas al fijar, porque sería inmediato y anular podría costar una penalización. Se empieza por la primera que no se haya abierto.
+- **Festivos y cambios:** si ese día no hay una clase del mismo tipo a la misma hora, no se programa otra. «Mis clases» lo dice. Si aparece más tarde, se programa.
+- **Si el box la quita cuando ya está programada:** se intenta igual a su hora y, si AimHarder no la da, se avisa como con cualquier otra.
+- **Dejar de quererla:** se borran sus fechas programadas. Las plazas que ya tiene no se cancelan, y se le dice.
 
 ## Sesiones y límites
 
@@ -149,6 +162,7 @@ Para que nadie deje a los demás sin la app:
 | Intentos de entrar en una cuenta | 10 cada 15 minutos |
 | Intentos de entrar desde una dirección de internet | 30 cada 15 minutos |
 | Clases pedidas por un usuario | 100 cada 15 minutos, y 30 programadas a la vez |
+| Clases fijas de un usuario | 14 |
 | Cancelaciones de un usuario | 30 cada 15 minutos |
 | Personas esperando a AimHarder desde la web | 4 a la vez. Las demás páginas siguen funcionando |
 | Tamaño de lo que se envía a la web | 64 KB |
@@ -169,6 +183,7 @@ Los intentos se cuentan en memoria y se olvidan al reiniciar. La dirección es l
 | Nombre | Lo ve y lo cambia | Lo ve | No |
 | Contraseña | La cambia al entrar con otra. No la ve | No la ve | No |
 | Clases pedidas y plazas | Las ve y las cambia | Las ve | No |
+| Clases fijas | Las ve y las cambia | Solo ve las fechas programadas | No |
 | Sesiones | Las cierra | Las cierra al bloquear la cuenta | No |
 | Registro de actividad y accesos | No | Lo ve | No |
 | Horario de su tarifa | Lo ve | No | No |
@@ -182,6 +197,7 @@ El servidor lo comprueba en cada petición. Quien no ha entrado solo ve la entra
 | Correo y contraseña | Los comprueba AimHarder. Del correo se quitan los espacios de los lados y las mayúsculas |
 | Nombre | Se recorta a 40 letras |
 | Clase y día | Un número y una fecha que estén en su horario guardado y no hayan empezado |
+| Clase fija | Un día, una hora y un tipo que estén en su semana tipo |
 | Tipos del filtro | Se ignoran los que no están en su horario |
 | Cualquier formulario | Lleva un código que solo conoce la página de esa sesión |
 
@@ -228,6 +244,8 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 | Visitante | Saber qué datos se guardan | Lo lee sin entrar | |
 | Usuario | Ver el horario | Ve las clases de su tarifa en 15 días, con filtro por tipo y un punto de color en los días con clases suyas | Si aún no se ha leído, se le dice y se vuelve a intentar |
 | Usuario | Programar una clase | Se reserva sola al abrirse | Si ya no existe, se le dice |
+| Usuario | Tener una clase todas las semanas | La fija una vez y se reserva sola cada semana | Si un día no la hay, sale en «Mis clases». Si no se consigue plaza, se avisa como siempre |
+| Usuario | Quitar una clase fija | Elige entre quitar solo esa fecha o todas las semanas | Si ya tiene plaza, se le dice que no se ha cancelado |
 | Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |
 | Usuario | Reintentar o quitar una clase | Vuelve a la cola, o se borra | |
 | Usuario | Cancelar una plaza | Se le pregunta y se cancela en AimHarder | Si es tarde, se le avisa de que pierde la clase y decide. Si falla, conserva la plaza |

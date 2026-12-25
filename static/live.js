@@ -117,7 +117,7 @@ document.addEventListener("submit", async (event) => {
 });
 
 document.addEventListener("click", async (event) => {
-  const link = event.target.closest("[data-live] a.cancel");
+  const link = event.target.closest("[data-live] a.cancel, [data-live] a.remove");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
   await ask(link.parentElement, link.href);

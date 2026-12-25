@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+
+{% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>
+<script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
+
+{% block content %}
+<h1>Clases fijas</h1>
+<p class="muted">Elige las clases a las que vas siempre. Prímer te las reservará todas las semanas, en cuanto se abran.</p>
+<div data-live data-state="{{ state }}" data-state-address="{{ url_for('site.changes') }}">
+  {% if fixed %}
+  <ul class="chosen" aria-label="Tus clases fijas">
+    {% for slot in fixed %}
+    <li><a href="{{ url_for('site.fixed_classes', dia=slot.weekday) }}" style="--hue: {{ slot.class_name | hue }}">{{ weekdays[slot.weekday][:3] }} {{ slot.hour }} {{ slot.class_name }}</a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <nav class="days week" aria-label="Días de la semana">
+    {% for name in weekdays %}
+    {% set count = fixed | selectattr("weekday", "equalto", loop.index0) | list | length %}
+    <a href="{{ url_for('site.fixed_classes', dia=loop.index0) }}" {% if loop.index0 == day %}aria-current="true"{% endif %}>
+      <abbr title="{{ name }}">{{ name[:3] }}</abbr>
+      {% if count %}<i class="count">{{ count }}<span class="visually-hidden"> {{ "clase fija" if count == 1 else "clases fijas" }}</span></i>{% endif %}
+    </a>
+    {% endfor %}
+  </nav>
+</div>
+
+{% include "filter.html" %}
+
+<ul class="list" id="classes" data-live>
+  {% for item in classes %}
+  {% set slot = item.slot %}
+  <li class="colored" style="--hue: {{ slot.class_name | hue }}">
+    <div>
+      {{ item.time or slot.hour }}
+      <strong>{{ slot.class_name }}</strong>
+      {% if item.boxName %}<small>{{ item.boxName.split(" / ")[-1] }}</small>{% endif %}
+      {% if slot in fixed %}
+      <span class="status booked">Fija cada {{ weekdays[day] }}</span>
+      <small>{% if slot in next_dates %}La próxima, el {{ weekdays[day] }} {{ next_dates[slot].strftime("%d/%m") }}{% else %}Prímer la reservará cuando vuelva a salir en el horario{% endif %}</small>
+      {% endif %}
+    </div>
+    {% set action = "Quitar" if slot in fixed else "Fijar" %}
+    <form method="post" action="{{ url_for('site.unfix_class' if slot in fixed else 'site.fix_class') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="weekday" value="{{ day }}">
+      <input type="hidden" name="hour" value="{{ slot.hour }}">
+      <input type="hidden" name="class_name" value="{{ slot.class_name }}">
+      <button class="{{ 'remove' if slot in fixed else 'later' }}" aria-label="{{ action }} {{ slot.class_name }} cada {{ weekdays[day] }} a las {{ slot.hour }}">{{ action }}</button>
+    </form>
+  </li>
+  {% else %}
+  <li>{% if class_types %}No hay clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario se está cargando. Tarda unos segundos. <a href="{{ url_for('site.fixed_classes', dia=day) }}">Volver a cargar</a>{% endif %}</li>
+  {% endfor %}
+</ul>
+{% endblock %}
