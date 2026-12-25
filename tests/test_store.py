@@ -196,14 +196,50 @@ def test_the_schedule_is_kept_after_a_restart(tmp_path):
     # Data
     path, key = str(tmp_path / "primer.db"), Fernet.generate_key().decode()
     classes = [box_class(CLASS_ID, "07", CLASS_NAME)]
-    Store(path, key, ADMIN).save_schedule(STARTS.date(), classes, STARTS)
+    store = Store(path, key, ADMIN)
+    store.save_user("ana", PASSWORD)
+    store.save_schedule("ana", {STARTS.date(): classes}, STARTS)
 
     # Invoke method
     restarted = Store(path, key, ADMIN)
 
     # Asserts
-    assert restarted.schedule(STARTS.date()) == (classes, STARTS)
-    assert restarted.schedule(STARTS.date() + timedelta(days=1)) is None
+    assert restarted.schedule("ana", STARTS.date()) == (classes, STARTS)
+    assert restarted.schedule("ana", STARTS.date() + timedelta(days=1)) is None
+    assert restarted.schedule("luis", STARTS.date()) is None
+
+
+def test_the_shared_schedule_of_older_versions_is_deleted(tmp_path):
+    # Data
+    path, key = str(tmp_path / "old.db"), Fernet.generate_key().decode()
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE schedule (day TEXT PRIMARY KEY, classes TEXT NOT NULL, updated_at TEXT NOT NULL)")
+        db.execute("INSERT INTO schedule VALUES (?, '[]', ?)", (STARTS.date().isoformat(), STARTS.isoformat()))
+
+    # Invoke method
+    updated = Store(path, key, ADMIN)
+
+    # Asserts
+    assert updated.schedules == {}
+    with closing(sqlite3.connect(path)) as db:
+        assert not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'schedule'").fetchone()
+
+
+def test_the_schedule_is_deleted_with_its_user_and_does_not_come_back(tmp_path):
+    # Data
+    path, key = str(tmp_path / "primer.db"), Fernet.generate_key().decode()
+    store = Store(path, key, ADMIN)
+    for username in ("ana", "luis"):
+        store.save_user(username, PASSWORD)
+        store.save_schedule(username, {STARTS.date(): []}, STARTS)
+
+    # Invoke method
+    store.delete_user(1)
+    # The watcher was reading it at that moment.
+    store.save_schedule("ana", {STARTS.date(): []}, STARTS)
+
+    # Asserts
+    assert store.schedules.keys() == Store(path, key, ADMIN).schedules.keys() == {"luis"}
 
 
 def test_requests_of_blocked_users_wait(store):

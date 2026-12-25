@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet
 from world import ADMIN, ANA, LUIS, MORNING, OPENS, STARTS, Browser, wait_until
 
 PLACE = (WOD, "20270107")
+DAYS_READ = 16
 # When everyone is read again, as soon as something wakes the watcher.
 NEXT_TURN = MORNING + timedelta(minutes=31)
 FAULTS = pytest.mark.parametrize("fault", [CUT_BEFORE, DOWN, NOT_JSON], ids=["cut", "down", "not json"])
@@ -127,6 +128,61 @@ def test_the_schedule_hides_what_cannot_be_booked(world):
     assert 'aria-label="Reservar WOD a las 07:30"' in before
     assert "CORE a las" not in before
     assert "No quedan clases" in after
+
+
+def names(browser):
+    """Return which classes a user sees on Tuesday."""
+    page = browser.get("/?dia=2027-01-05").text
+    return [name for name in ("WOD", "CORE") if f"{name} a las" in page]
+
+
+@pytest.mark.parametrize("moment", [MORNING, NEXT_TURN], ids=["only luis is read", "everyone is read"])
+def test_each_user_sees_the_schedule_of_their_fee(world, moment):
+    # Data
+    world.box.hidden[LUIS] = {CORE}
+    browsers = [world.user(name) for name in (ADMIN, LUIS, ANA)]
+    expected = [["WOD", "CORE"], ["WOD"], ["WOD", "CORE"]]
+    wait_until(lambda: [names(b) for b in browsers] == expected, "each one sees their own")
+    read = world.box.count(LUIS, "classes")
+
+    # Invoke method
+    world.go_to(moment)
+    browsers[1].sign_in(LUIS)
+    wait_until(lambda: world.box.count(LUIS, "classes") >= read + DAYS_READ, "luis is read again")
+
+    # Asserts
+    assert [names(b) for b in browsers] == expected
+    foreign = browsers[1].post("/reservas", day="2027-01-05", class_id=CORE)
+    assert "Esa clase ya no está disponible" in foreign.text
+
+
+def test_the_schedule_is_shown_at_once_after_a_restart_and_while_aimharder_fails(world):
+    # Data
+    ana = world.user()
+    wait_until(lambda: names(ana), "the schedule is read")
+    world.box.faults[ANA, "login"] = [DOWN] * 100
+
+    # Invoke method
+    world.restart()
+
+    # Asserts
+    assert names(ana) == ["WOD", "CORE"]
+
+
+@FAULTS
+def test_a_first_reading_that_fails_is_repeated_when_opening_the_schedule(world, fault):
+    # Data
+    luis = world.user(LUIS)
+    wait_until(lambda: names(luis), "the schedule of luis is read")
+    world.box.faults[ANA, "classes"] = [fault]
+
+    # Invoke method
+    ana = world.user()
+    during = ana.get("/").text
+
+    # Asserts
+    assert "El horario se está cargando" in during
+    wait_until(lambda: names(ana) == ["WOD", "CORE"], "the schedule of ana is read")
 
 
 @pytest.mark.parametrize(("types", "shown"), [([], [True, True]), (["WOD"], [True, False]), (["YOGA"], [True, True])])

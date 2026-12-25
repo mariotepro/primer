@@ -44,9 +44,11 @@ CREATE TABLE IF NOT EXISTS requests (
     detail TEXT NOT NULL DEFAULT '',
     UNIQUE (user_id, class_id, starts_at)
 );
-CREATE TABLE IF NOT EXISTS schedule (
-    day TEXT PRIMARY KEY,
-    classes TEXT NOT NULL,
+-- Until version 1.21 all the users shared one schedule. Later, this can go.
+DROP TABLE IF EXISTS schedule;
+CREATE TABLE IF NOT EXISTS schedules (
+    username TEXT PRIMARY KEY,
+    days TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS log (
@@ -167,8 +169,8 @@ class Store:
             self._use_newest_key(db)
             # Every page needs all the days, so they are also kept in memory. Only this process changes them.
             self.schedules = {
-                row["day"]: (json.loads(row["classes"]), datetime.fromisoformat(row["updated_at"]))
-                for row in db.execute("SELECT * FROM schedule")
+                row["username"]: (json.loads(row["days"]), datetime.fromisoformat(row["updated_at"]))
+                for row in db.execute("SELECT * FROM schedules")
             }
 
     def _use_newest_key(self, db: sqlite3.Connection) -> None:
@@ -310,21 +312,29 @@ class Store:
                 db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM answers WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM accesses WHERE ? IN (username, affected)", (deleted["username"],))
+                db.execute("DELETE FROM schedules WHERE username = ?", (deleted["username"],))
+                self.schedules.pop(deleted["username"], None)
                 close_sessions(db, deleted["username"])
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
 
-    def save_schedule(self, day: date, classes: list[dict], updated_at: datetime) -> None:
-        """Replace the classes of a day."""
+    def save_schedule(self, username: str, classes_by_day: dict[date, list[dict]], updated_at: datetime) -> None:
+        """Replace the schedule of a user. Each one has their own, as their fee decides which classes they see."""
+        days = {day.isoformat(): classes for day, classes in classes_by_day.items()}
         with self._transaction() as db:
-            db.execute(
-                "INSERT OR REPLACE INTO schedule (day, classes, updated_at) VALUES (?, ?, ?)",
-                (day.isoformat(), json.dumps(classes), updated_at.isoformat()),
-            )
-        self.schedules[day.isoformat()] = (classes, updated_at)
+            saved = db.execute(
+                "INSERT OR REPLACE INTO schedules (username, days, updated_at) "
+                "SELECT username, ?, ? FROM users WHERE username = ? RETURNING username",
+                (json.dumps(days), updated_at.isoformat(), username),
+            ).fetchone()
+            # The memory changes while the database is locked, so a user deleted meanwhile does not come back.
+            if saved:
+                self.schedules[username] = (days, updated_at)
 
-    def schedule(self, day: date) -> tuple[list[dict], datetime] | None:
-        """Return the classes of a day and when they were read, or None if they have not been read yet."""
-        return self.schedules.get(day.isoformat())
+    def schedule(self, username: str, day: date) -> tuple[list[dict], datetime] | None:
+        """Return the classes that a user sees on a day and when they were read, or None if they have not been yet."""
+        days, updated_at = self.schedules.get(username, ({}, None))
+        classes = days.get(day.isoformat())
+        return None if classes is None else (classes, updated_at)
 
     def add_request(self, user_id: int, class_id: int, class_name: str, starts_at: datetime) -> None:
         """Ask for a class. Asking again reopens the request, as it may have failed or been cancelled in AimHarder."""
