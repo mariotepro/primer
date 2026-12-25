@@ -192,3 +192,34 @@ def test_the_browser_loads_the_app_but_nothing_else(world, page, errors):
     # The only one is that of the attack.
     assert len(errors) == 1
     errors.clear()
+
+
+def test_a_fixed_class_is_chosen_and_dropped_without_reloading(world, page):
+    # Data
+    page.goto("/clases-fijas?dia=3")
+    page.evaluate("window.isSamePage = true")
+
+    # Invoke method
+    page.get_by_role("button", name="Fijar WOD cada jueves").click()
+    expect(wod(page)).to_contain_text("La próxima, el jueves 07/01")
+    expect(page.locator(".chosen")).to_contain_text("jue 07:30 WOD")
+    if folder := os.environ.get("TEST_SCREENSHOTS"):
+        page.screenshot(path=f"{folder}/clases-fijas.png")
+    page.locator(".days").get_by_text("lun").click()
+    expect(page.get_by_role("button", name="Fijar WOD cada lunes")).to_be_visible()
+    page.locator(".filter summary").click()
+    page.locator(".filter").get_by_label("CORE").check()
+    expect(page.locator("#classes li")).to_have_count(1)
+    is_same_page = page.evaluate("window.isSamePage")
+    page.goto("/mis-clases")
+    page.get_by_role("link", name="Quitar WOD del 07/01").click()
+    question = page.locator("dialog[open]")
+    expect(question).to_contain_text("¿Qué quieres quitar?")
+    if folder:
+        page.screenshot(path=f"{folder}/quitar.png")
+    question.get_by_role("button", name="Quitar todos los jueves").click()
+
+    # Asserts
+    assert is_same_page
+    expect(question).to_have_count(0)
+    expect(page.locator("main")).to_contain_text("Todavía no tienes clases")

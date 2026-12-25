@@ -6,7 +6,7 @@ import secrets
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import astuple, dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -84,6 +84,19 @@ CREATE TABLE IF NOT EXISTS accesses (
     address TEXT NOT NULL,
     affected TEXT
 );
+CREATE TABLE IF NOT EXISTS fixed_classes (
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    weekday INTEGER NOT NULL,
+    hour TEXT NOT NULL,
+    class_name TEXT NOT NULL,
+    PRIMARY KEY (user_id, weekday, hour, class_name)
+);
+CREATE TABLE IF NOT EXISTS planned (
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    class_name TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, class_name, starts_at)
+);
 """
 
 # Columns added after the first version, for the databases that already exist.
@@ -98,6 +111,20 @@ NEW_COLUMNS = {
     ("users", "old_cookies_until"): "ALTER TABLE users ADD COLUMN old_cookies_until TEXT DEFAULT '2027-02-01'",
     ("requests", "unseen"): "ALTER TABLE requests ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0",
 }
+
+
+@dataclass(frozen=True, order=True)
+class Slot:
+    """Class of the typical week. It has no id, as the box may give a new one to the same class."""
+
+    weekday: int
+    hour: str
+    class_name: str
+
+    @classmethod
+    def of(cls, class_name: str, starts_at: datetime) -> "Slot":
+        """Return the slot of the class of a day."""
+        return cls(starts_at.weekday(), f"{starts_at:%H:%M}", class_name)
 
 
 @dataclass(frozen=True)
@@ -316,6 +343,8 @@ class Store:
                 self.schedules.pop(deleted["username"], None)
                 close_sessions(db, deleted["username"])
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
+                db.execute("DELETE FROM fixed_classes WHERE user_id = ?", (user_id,))
+                db.execute("DELETE FROM planned WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, username: str, classes_by_day: dict[date, list[dict]], updated_at: datetime) -> None:
         """Replace the schedule of a user. Each one has their own, as their fee decides which classes they see."""
@@ -344,6 +373,56 @@ class Store:
                 "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0, unseen = 0",
                 (user_id, class_id, class_name, starts_at.isoformat()),
             )
+
+    def fixed_classes(self, user_id: int) -> list[Slot]:
+        """Return the classes that the user wants every week, in the order of the week."""
+        with self._transaction() as db:
+            rows = db.execute("SELECT weekday, hour, class_name FROM fixed_classes WHERE user_id = ?", (user_id,))
+            return sorted(Slot(*row) for row in rows)
+
+    def fix_class(self, user_id: int, slot: Slot) -> None:
+        """Want a class every week. Its requests are made by plan_class."""
+        with self._transaction() as db:
+            db.execute("INSERT OR IGNORE INTO fixed_classes VALUES (?, ?, ?, ?)", (user_id, *astuple(slot)))
+
+    def unfix_class(self, user_id: int, slot: Slot, now: datetime) -> None:
+        """Stop wanting a class every week, and drop its next requests. The places in AimHarder are kept."""
+        values = (user_id, slot.weekday, slot.hour, slot.class_name)
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM fixed_classes WHERE user_id = ? AND weekday = ? AND hour = ? AND class_name = ?", values
+            )
+            # For SQLite the week starts on Sunday.
+            db.execute(
+                "DELETE FROM planned WHERE user_id = ? AND (strftime('%w', starts_at) + 6) % 7 = ? "
+                "AND strftime('%H:%M', starts_at) = ? AND class_name = ?",
+                values,
+            )
+            db.execute(
+                "DELETE FROM requests WHERE user_id = ? AND (strftime('%w', starts_at) + 6) % 7 = ? "
+                "AND strftime('%H:%M', starts_at) = ? AND class_name = ? AND status IN (?, ?) AND starts_at > ?",
+                (*values, PENDING, FAILED, now.isoformat()),
+            )
+
+    def plan_class(self, user_id: int, class_id: int, class_name: str, starts_at: datetime) -> None:
+        """Ask for a fixed class on one day, only once: if the user drops that day, it is not asked for again."""
+        with self._transaction() as db:
+            # It is checked here because the user may have just stopped wanting it.
+            planned = db.execute(
+                "INSERT INTO planned SELECT user_id, class_name, ? FROM fixed_classes "
+                "WHERE user_id = ? AND weekday = ? AND hour = ? AND class_name = ? ON CONFLICT DO NOTHING",
+                (starts_at.isoformat(), user_id, *astuple(Slot.of(class_name, starts_at))),
+            )
+            if planned.rowcount == 1:
+                db.execute(
+                    "INSERT OR IGNORE INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?)",
+                    (user_id, class_id, class_name, starts_at.isoformat()),
+                )
+
+    def forget_planned(self, before: datetime) -> None:
+        """Delete the days that are over from the planned ones."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM planned WHERE starts_at < ?", (before.isoformat(),))
 
     def record_place(self, username: str, class_id: int, class_name: str, starts_at: datetime, status: str) -> None:
         """Record a place that the user has in AimHarder, whoever asked for it."""

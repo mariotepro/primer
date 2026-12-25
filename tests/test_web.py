@@ -14,7 +14,7 @@ import requests
 from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
 from conftest import ADMIN, BOOKING_ID, box_class, set_status
-from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED
+from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED, Slot
 from watcher import CHANGED, LOST, LOST_WAITING, Watcher
 from web import (
     COOKIE,
@@ -22,6 +22,7 @@ from web import (
     MAX_ASKS,
     MAX_CANCELS,
     MAX_BODY_BYTES,
+    MAX_FIXED,
     MAX_PENDING,
     MAX_SIGN_INS,
     MAX_SIGN_INS_BY_ADDRESS,
@@ -30,6 +31,7 @@ from web import (
     OLD_COOKIE,
     TOO_MANY_ASKS,
     TOO_MANY_CANCELS,
+    TOO_MANY_FIXED,
     TOO_MANY_PENDING,
     TOO_MANY_SIGN_INS,
     VERSION,
@@ -1602,3 +1604,116 @@ def test_changing_the_key_does_not_close_the_sessions(app, store, watcher):
     # Asserts
     assert [during.status_code, after.status_code] == [200, 200]
     assert not_renewed.location == SIGN_IN
+
+
+FIXED = "/clases-fijas"
+WOD_SLOT = {"weekday": 0, "hour": "19:00", "class_name": "WOD"}
+
+
+def fix(client, path=FIXED, **changes):
+    """Fix the WOD of Monday, or drop it, and return the page that follows."""
+    return client.post(path, data={**WOD_SLOT, **changes}, follow_redirects=True)
+
+
+def test_a_fixed_class_is_planned_shown_and_dropped(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    fixed = fix(client)
+    mine = client.get(MY_CLASSES)
+    question = client.get("/reservas/1/quitar")
+    client.post("/reservas/1/quitar", data={"every_week": 1})
+
+    # Asserts
+    assert "La próxima, el lunes 11/01" in fixed.text
+    assert "Programada · Fija cada lunes" in mine.text
+    assert "Quitar todos los lunes" in question.text
+    assert "Todavía no tienes clases" in client.get(MY_CLASSES).text
+    assert "Fija cada" not in client.get(FIXED).text
+
+
+def test_dropping_a_fixed_class_tells_which_places_are_kept(app, store):
+    # Data
+    client = browser(app)
+    fix(client)
+    set_status(store, 1, "booked")
+
+    # Invoke method
+    page = fix(client, f"{FIXED}/quitar")
+
+    # Asserts
+    assert "no hemos cancelado la del 11/01" in page.text
+
+
+def test_only_what_can_be_dropped_is_asked_about(app, store):
+    # Data
+    client = browser(app)
+    ask(client)
+    not_fixed = client.get("/reservas/1/quitar")
+    fix(client)
+    set_status(store, 1, "booked")
+
+    # Invoke method
+    booked = client.get("/reservas/1/quitar")
+    unknown = client.get("/reservas/99/quitar")
+
+    # Asserts
+    assert [answer.status_code for answer in (not_fixed, booked, unknown)] == [302] * 3
+
+
+def test_there_is_a_limit_of_fixed_classes(app, store):
+    # Data
+    client = browser(app)
+    user_id = store.user(ANA)["id"]
+    for n in range(MAX_FIXED - 1):
+        store.fix_class(user_id, Slot(1, f"{n:02}:00", "WOD"))
+
+    # Invoke method
+    last = fix(client)
+    again = fix(client)
+    another = fix(client, hour="10:00", class_name="OPEN")
+
+    # Asserts
+    assert TOO_MANY_FIXED not in last.text + again.text
+    assert TOO_MANY_FIXED in another.text
+    assert len(store.fixed_classes(user_id)) == MAX_FIXED
+
+
+def test_a_class_out_of_the_typical_week_is_not_fixed(app, store):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = fix(client, weekday=6)
+    impossible = fix(client, weekday="x")
+
+    # Asserts
+    assert "Esa clase ya no está en el horario" in page.text
+    assert impossible.status_code == 400
+    assert store.fixed_classes(store.user(ANA)["id"]) == []
+
+
+def test_the_typical_week_is_asked_for_if_it_has_not_been_read(app, store, watcher):
+    # Data
+    client = browser(app)
+    store.schedules.clear()
+
+    # Invoke method
+    page = client.get(FIXED)
+
+    # Asserts
+    assert "El horario se está cargando" in page.text
+    assert ANA in watcher.waiting
+
+
+def test_the_filter_of_the_fixed_classes(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.post("/filtro", data={"day": 0, "fixed": 1, "class_type": "WOD"}, follow_redirects=True)
+
+    # Asserts
+    assert "Fijar WOD cada lunes a las 19:00" in page.text
+    assert "Fijar OPEN" not in page.text

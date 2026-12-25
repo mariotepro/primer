@@ -17,19 +17,7 @@
   {% endfor %}
 </nav>
 
-{% if class_types %}
-<details class="filter">
-  <summary>Filtrar: {{ chosen_types | sort | join(", ") or "todas las clases" }}</summary>
-  <form method="post" action="{{ url_for('site.filter_class_types') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <input type="hidden" name="day" value="{{ day }}">
-    {% for type in class_types %}
-    <label style="--hue: {{ type | hue }}"><input type="checkbox" name="class_type" value="{{ type }}" {% if type in chosen_types %}checked{% endif %}>{{ type }}</label>
-    {% endfor %}
-    <small>Si no marcas ninguna, verás todas las clases.</small>
-  </form>
-</details>
-{% endif %}
+{% include "filter.html" %}
 {% if updated_at %}<p class="muted" data-live>Horario actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
 <ul class="list" id="classes" data-live>

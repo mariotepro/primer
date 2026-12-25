@@ -20,7 +20,7 @@
       {% if g.user %}
       <button class="secondary menu-button" popovertarget="pages" aria-label="Menú"><span aria-hidden="true">☰</span></button>
       <nav id="pages" popover aria-label="Páginas">
-        {% for endpoint, title in (("site.schedule", "Horario"), ("site.my_classes", "Mis clases")) %}
+        {% for endpoint, title in (("site.schedule", "Horario"), ("site.fixed_classes", "Clases fijas"), ("site.my_classes", "Mis clases")) %}
         <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint %}aria-current="page"{% endif %}>{{ title }}</a>
         {% endfor %}
       </nav>

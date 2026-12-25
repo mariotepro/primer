@@ -145,6 +145,7 @@ a.secondary { justify-content: center; border-color: var(--border); color: var(-
 
 .choices { display: grid; gap: .5rem; }
 .choices button { width: 100%; }
+a.button.remove { justify-content: center; }
 
 /* An open ring that turns, while a class is being booked or the answer to a button is on its way. */
 .spinner, [aria-busy="true"]::after {
@@ -167,7 +168,7 @@ li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(v
 
 .status { font-size: .875rem; font-weight: 600; color: var(--muted); }
 .status.booked, .status.downloaded { color: var(--accent); }
-.status.waitlisted { color: var(--warning); }
+.status.waitlisted, .status.missing { color: var(--warning); }
 .status.failed { color: var(--error); }
 
 .user { margin: 1rem 0; padding: 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
@@ -177,10 +178,10 @@ li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(v
 .actions summary { min-height: 2.75rem; padding: .625rem 0; color: var(--error); cursor: pointer; }
 /* What is done right now is solid. What is for later, or only changes what Prímer will do, has just the edge. */
 button.cancel, a.button.cancel { justify-content: center; background: #c9302c; border-color: #c9302c; color: #fff; }
-button.later, button.retry, button.remove { background: color-mix(in srgb, currentcolor 8%, transparent); border-color: currentcolor; }
+button.later, button.retry, button.remove, a.button.remove { background: color-mix(in srgb, currentcolor 8%, transparent); border-color: currentcolor; }
 button.later { color: var(--accent); }
 button.retry { color: #ffd60a; }
-button.remove { color: #ff8077; }
+button.remove, a.button.remove { color: #ff8077; }
 button.danger { background: transparent; border-color: var(--error); color: var(--error); }
 
 .days { position: relative; display: flex; gap: .5rem; margin-bottom: 1rem; padding: .375rem .375rem .5rem 0; overflow-x: auto; scrollbar-width: thin; }
@@ -198,6 +199,14 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 }
 .days span { display: block; font-size: .75rem; font-weight: 400; }
 .days a[aria-current] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+
+.week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: .375rem; overflow: visible; }
+.week a { display: grid; min-height: 3rem; padding: 0; place-items: center; }
+.week abbr { text-decoration: none; }
+.count { position: absolute; top: -.375rem; right: -.25rem; min-width: 1.25rem; padding: 0 .25rem; border: 2px solid var(--background); border-radius: 1rem; background: var(--text); color: var(--background); font: 700 .75rem/1rem system-ui, sans-serif; }
+
+.chosen { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; padding: 0; list-style: none; }
+.chosen a { display: flex; align-items: center; min-height: 2.75rem; padding: 0 .875rem; border: 1px solid hsl(var(--hue) 60% 45%); border-radius: 1.375rem; background: hsl(var(--hue) 35% 17%); color: inherit; font-size: .875rem; font-weight: 600; text-decoration: none; }
 
 /* Half outside the corner. The edge keeps the green one visible on the chosen day. */
 .dot { position: absolute; top: -.375rem; right: -.375rem; width: 1rem; height: 1rem; border: 2px solid var(--background); border-radius: 50%; background: #ffd60a; }

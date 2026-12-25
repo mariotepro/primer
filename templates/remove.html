@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block content %}
+<div data-dialog>
+  {% set every = "todos los " ~ (item.starts_at | weekday) ~ ("" if (item.starts_at | weekday).endswith("s") else "s") %}
+  <h1>¿Qué quieres quitar?</h1>
+  <p>{{ item.class_name }} de las {{ item.starts_at.strftime("%H:%M") }} es una de tus clases fijas. Prímer la reserva {{ every }}.</p>
+  <form class="choices" method="post" action="{{ url_for('site.remove_request', request_id=item.id, dia=request.args.dia) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="remove">Quitar solo la del {{ item.starts_at.strftime("%d/%m") }}</button>
+    <button class="remove" name="every_week" value="1">Quitar {{ every }}</button>
+    <a class="button secondary" href="{{ url_for('site.schedule', dia=request.args.dia) if request.args.dia else url_for('site.my_classes') }}">No quitar nada</a>
+  </form>
+</div>
+{% endblock %}

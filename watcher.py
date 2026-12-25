@@ -12,6 +12,7 @@ import requests
 from aimharder import LoginError, SessionExpired, explain, start_time
 from booker import RESULTS, box_now, sign_in
 from store import DOWNLOADED, FAILED, PENDING, WAITLISTED, Store, UserRequest
+from weekly import plan_fixed
 
 DAYS_AHEAD = 15
 REFRESH_EVERY = timedelta(minutes=30)
@@ -97,6 +98,7 @@ class Watcher:
 
     def refresh(self, only: set[str] | None = None) -> None:
         """Update the schedule and the places of everyone, the admin first, or only of some."""
+        self.store.forget_planned(before=box_now())
         active = self.store.active_requests(since=box_now())
         for user in (u for u in self.store.users() if not u["blocked"] and (only is None or u["username"] in only)):
             self._check_user(user, [r for r in active if r.user_id == user["id"]])
@@ -115,6 +117,7 @@ class Watcher:
         self._save_schedule(user["username"], classes_by_day)
         self._check_places(user["username"], classes_by_day, [r for r in active if r.status != PENDING])
         self._drop_changed(classes_by_day, [r for r in active if r.status == PENDING])
+        plan_fixed(self.store, user, classes_by_day, box_now())
 
     def _read_classes(self, user: dict) -> dict[date, list[dict]]:
         """Read the classes of the next days with the account of a user."""
