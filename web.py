@@ -43,7 +43,7 @@ from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_stat
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "1.21"
+VERSION = "1.22"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -502,6 +502,9 @@ def schedule() -> str:
     days = [now.date() + timedelta(days=n) for n in range(DAYS_AHEAD)]
     day = next((d for d in days if d.isoformat() == request.args.get("dia")), days[0])
     classes, updated_at = upcoming_classes(day)
+    if not updated_at:
+        # Reading it may have failed, and the next turn may be hours away.
+        current_app.config["WATCHER"].check_if_missing(g.user["username"])
     class_types = sorted({c["className"] for d in days for c in upcoming_classes(d)[0]})
     # A chosen type that is no longer in the schedule could not be unselected, so it is ignored.
     chosen_types = set(class_types) & set(session.get(CLASS_TYPES, []))
@@ -760,11 +763,10 @@ def ask_to_cancel(place: dict, warning: str = "") -> str:
 
 def shown_state(asked: list[dict], now: datetime) -> str:
     """Sum up the user's classes, when the schedule was read and which classes are open, to notice any change."""
-    # The last day is the last one to be saved, so when it changes the others are ready.
-    _, updated_at = current_app.config["STORE"].schedule(now.date() + timedelta(days=DAYS_AHEAD)) or ([], None)
     # Classes open in order, so it is enough to look at the day in which the last one has opened.
     open_until = now + OPENS_BEFORE
-    opened = [c["id"] for c in upcoming_classes(open_until.date())[0] if c["starts_at"] <= open_until]
+    classes, updated_at = upcoming_classes(open_until.date())
+    opened = [c["id"] for c in classes if c["starts_at"] <= open_until]
     return hashlib.sha256(repr((g.user["id"], asked, updated_at, opened)).encode()).hexdigest()[:16]
 
 
@@ -776,8 +778,8 @@ def day_statuses(asked: list[dict]) -> dict[date, str]:
 
 
 def upcoming_classes(day: date) -> tuple[list[dict], datetime | None]:
-    """Return the stored classes of a day that have not started, with their start time, and when they were read."""
-    classes, updated_at = current_app.config["STORE"].schedule(day) or ([], None)
+    """Return the classes of a day that the user sees and have not started, with their start, and when it was read."""
+    classes, updated_at = current_app.config["STORE"].schedule(g.user["username"], day) or ([], None)
     timed = [{**c, "starts_at": start_time(c, day)} for c in classes if c["cancelledId"] is None]
     return [c for c in timed if c["starts_at"] > box_now()], updated_at
 

@@ -27,7 +27,7 @@ flowchart LR
 |---|---|---|
 | Web | Enseña el horario y las clases, guarda lo que se pide y cancela plazas | Cuando alguien la usa |
 | Reservador | Pide las plazas | Mira cada segundo si hay alguna clase a punto de abrirse |
-| Vigilante | Lee el horario de los próximos días y las plazas de cada usuario | A todos, cada 30 minutos de 6:30 a 21:00 y al arrancar. Solo a quien haga falta, al entrar, tras reservar y tras cancelar |
+| Vigilante | Lee el horario de los próximos días y las plazas de cada usuario, con su propia cuenta | A todos, cada 30 minutos de 6:30 a 21:00 y al arrancar. Solo a quien haga falta, al entrar, tras reservar, tras cancelar y si abre el horario y todavía no se ha podido leer el suyo |
 | Cliente de AimHarder | Es lo único que habla con AimHarder. Comprueba que cada respuesta tenga lo esperado | Cuando lo usan las otras tres |
 | Base de datos | Guarda usuarios, clases pedidas, horario y registro. Las contraseñas van cifradas | Siempre |
 
@@ -104,15 +104,17 @@ flowchart TD
     B --> C{"¿AimHarder acepta<br>la contraseña?"}
     C -->|No| D["La web le pedirá que vuelva a entrar"]
     C -->|Sí| E["Lee hoy y los 15 días siguientes"]
-    E --> F["El primero que lo consigue actualiza el horario de todos"]
+    E --> F["Guarda el horario de ese usuario"]
     F --> G["Apunta las plazas nuevas de ese usuario"]
     G --> H{"¿Falta alguna que tenía?"}
     H -->|Sí| I["Pasa a no reservada y se le avisa"]
-    H -->|No| J["Sigue con el siguiente usuario"]
-    I --> J
+    H -->|No| K["Le avisa de sus clases programadas<br>que se han anulado o han cambiado de hora"]
+    I --> K
+    K --> J["Sigue con el siguiente usuario"]
     D --> J
-    J --> K["Al final, avisa de las clases programadas<br>que se han anulado o han cambiado de hora"]
 ```
+
+Cada usuario tiene su propio horario, porque AimHarder enseña unas clases u otras según la tarifa. Si no se puede leer el de alguien, se le sigue enseñando el último que se leyó con su cuenta, nunca el de otro. Si no tiene ninguno, se vuelve a intentar cada vez que abre el horario.
 
 ## Sesiones y límites
 
@@ -169,7 +171,7 @@ Los intentos se cuentan en memoria y se olvidan al reiniciar. La dirección es l
 | Clases pedidas y plazas | Las ve y las cambia | Las ve | No |
 | Sesiones | Las cierra | Las cierra al bloquear la cuenta | No |
 | Registro de actividad y accesos | No | Lo ve | No |
-| Horario del box | Lo ve | Lo ve | Lo ven todos los que han entrado |
+| Horario de su tarifa | Lo ve | No | No |
 
 El servidor lo comprueba en cada petición. Quien no ha entrado solo ve la entrada y «Datos que guardamos».
 
@@ -179,8 +181,8 @@ El servidor lo comprueba en cada petición. Quien no ha entrado solo ve la entra
 |---|---|
 | Correo y contraseña | Los comprueba AimHarder. Del correo se quitan los espacios de los lados y las mayúsculas |
 | Nombre | Se recorta a 40 letras |
-| Clase y día | Un número y una fecha que estén en el horario guardado y no hayan empezado |
-| Tipos del filtro | Se ignoran los que no están en el horario |
+| Clase y día | Un número y una fecha que estén en su horario guardado y no hayan empezado |
+| Tipos del filtro | Se ignoran los que no están en su horario |
 | Cualquier formulario | Lleva un código que solo conoce la página de esa sesión |
 
 ### Claves y cifrado
@@ -224,7 +226,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 |---|---|---|---|
 | Visitante | Entrar por primera vez | AimHarder comprueba su contraseña y se crea su cuenta | Se explica si la contraseña no vale o si AimHarder no responde |
 | Visitante | Saber qué datos se guardan | Lo lee sin entrar | |
-| Usuario | Ver el horario | Ve 15 días, con filtro por tipo y un punto de color en los días con clases suyas | Si aún no se ha leído, se le dice |
+| Usuario | Ver el horario | Ve las clases de su tarifa en 15 días, con filtro por tipo y un punto de color en los días con clases suyas | Si aún no se ha leído, se le dice y se vuelve a intentar |
 | Usuario | Programar una clase | Se reserva sola al abrirse | Si ya no existe, se le dice |
 | Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |
 | Usuario | Reintentar o quitar una clase | Vuelve a la cola, o se borra | |

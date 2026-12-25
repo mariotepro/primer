@@ -15,7 +15,7 @@ from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
 from conftest import ADMIN, BOOKING_ID, box_class, set_status
 from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED
-from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher
+from watcher import CHANGED, LOST, LOST_WAITING, Watcher
 from web import (
     COOKIE,
     LATE,
@@ -69,15 +69,19 @@ def aimharder():
 
 @pytest.fixture
 def watcher(store):
-    """Watcher that is not running, with the same stored classes today and on Monday."""
+    """Watcher that is not running."""
+    return Watcher(store)
+
+
+def save_schedule(store, username, updated_at=NOW):
+    """Store the schedule of a user, with the same classes today and on Monday, and none when the last ones open."""
     classes = [
         box_class(OPEN_ID, "10", "OPEN"),
         box_class(WOD_ID, "19", "WOD"),
         box_class(CANCELLED_ID, "20", "CORE", cancelled_id=5),
     ]
-    for day in (NOW.date(), date.fromisoformat(MONDAY)):
-        store.save_schedule(day, classes, NOW)
-    return Watcher(store)
+    days = {NOW.date(): classes, (NOW + OPENS_BEFORE).date(): [], date.fromisoformat(MONDAY): classes}
+    store.save_schedule(username, days, updated_at)
 
 
 @pytest.fixture
@@ -89,10 +93,11 @@ def app(store, watcher, aimharder):
 
 
 def browser(app, username=ANA):
-    """Browser signed in to the website. It uses https because the cookie requires it."""
+    """Browser signed in to the website, with the schedule read. It uses https because the cookie requires it."""
     client = app.test_client()
     client.environ_base["wsgi.url_scheme"] = "https"
     client.post(SIGN_IN, data={"username": username, "password": "buena"})
+    save_schedule(app.config["STORE"], username)
     return client
 
 
@@ -203,7 +208,9 @@ def test_sign_out(app):
 
 def add_account(client, username):
     """Open the session of another account in the same browser."""
-    return client.post(SIGN_IN, query_string={"otra": 1}, data={"username": username, "password": "buena"})
+    answer = client.post(SIGN_IN, query_string={"otra": 1}, data={"username": username, "password": "buena"})
+    save_schedule(client.application.config["STORE"], username)
+    return answer
 
 
 def test_opens_a_second_account_and_changes_between_them(app, store):
@@ -973,7 +980,7 @@ def test_the_pages_know_when_something_has_changed(app, store, page):
     same = client.get(CHANGES).text
     set_status(store, 1, "booked")
     after_booking = client.get(CHANGES).text
-    store.save_schedule(NOW.date() + timedelta(days=DAYS_AHEAD), [], NOW)
+    save_schedule(store, ANA, NOW + timedelta(minutes=30))
     after_reading_the_schedule = client.get(CHANGES).text
 
     # Asserts
@@ -992,15 +999,32 @@ def test_asking_for_changes_does_not_send_the_cookie_again(app):
     assert "Set-Cookie" not in answer.headers
 
 
-def test_explains_that_there_is_no_schedule_yet(app, store):
+def test_without_a_schedule_it_says_so_and_asks_to_read_it(app, store, watcher):
     # Data
-    store.schedules.clear()
+    client = browser(app)
+    browser(app, LUIS)
+    del store.schedules[ANA]
+    watcher.waiting.clear()
 
     # Invoke method
-    page = browser(app).get(HOME)
+    page = client.get(HOME)
 
     # Asserts
     assert "El horario se está cargando" in page.text
+    assert watcher.waiting == {ANA}
+
+
+def test_a_stored_schedule_is_shown_without_calling_aimharder(app, watcher):
+    # Data
+    client = browser(app)
+    watcher.waiting.clear()
+
+    # Invoke method
+    page = client.get(HOME)
+
+    # Asserts
+    assert "Programar WOD" in page.text or "Reservar WOD" in page.text
+    assert watcher.waiting == set()
 
 
 def test_rejected_stored_password_asks_to_sign_in_again(app, watcher):

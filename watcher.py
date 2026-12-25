@@ -1,4 +1,4 @@
-"""Keeps the shared schedule and the places of every user up to date."""
+"""Keeps the schedule and the places of every user up to date."""
 
 import logging
 import time
@@ -20,8 +20,8 @@ NIGHT_STARTS = clock(21, 0)
 NIGHT_ENDS = clock(6, 30)
 # Lets AimHarder settle after a booking, and joins classes that open together in one check.
 SETTLE_SECONDS = 5
-# What is common to all users: bookState is left out because it belongs to who asks.
-SHARED_FIELDS = ("id", "timeid", "time", "className", "boxName", "ocupation", "limit", "cancelledId")
+# The places are left out because they are saved with the classes that the user has asked for.
+SCHEDULE_FIELDS = ("id", "timeid", "time", "className", "boxName", "ocupation", "limit", "cancelledId")
 
 CHANGED = "El box ha anulado la clase o la ha cambiado de hora. Mira el horario"
 LOST = "Tenías plaza, pero ya no aparece en AimHarder. Si la quieres, pulsa «Reintentar»"
@@ -53,6 +53,8 @@ class Watcher:
         # Tells that someone has to be checked without waiting for the next turn, and who.
         self.wake = Event()
         self.asked: set[str] = set()
+        # Who has opened the schedule before it was read.
+        self.waiting: set[str] = set()
         # Users whose stored password no longer works.
         self.rejected: set[int] = set()
 
@@ -63,6 +65,7 @@ class Watcher:
             now = box_now()
             asked = set(self.asked)
             self.asked -= asked
+            asked |= self._without_schedule(now.date())
             only = asked if now < turn else None
             if only is None:
                 turn = next_turn(now)
@@ -76,42 +79,51 @@ class Watcher:
             time.sleep(SETTLE_SECONDS)
 
     def check_soon(self, usernames: Iterable[str]) -> None:
-        """Ask to read the places of some users now. Reading everyone's would let one user cause too many calls."""
+        """Ask to read AimHarder now for some users. Reading it for everyone would let one user cause too many calls."""
         self.asked.update(usernames)
         self.wake.set()
 
-    def refresh(self, only: set[str] | None = None) -> None:
-        """Update the schedule with the first user that can sign in, and the places of everyone or only of some."""
-        active = self.store.active_requests(since=box_now())
-        schedule_saved = False
-        for user in (u for u in self.store.users() if not u["blocked"] and (only is None or u["username"] in only)):
-            placed = [r for r in active if r.user_id == user["id"] and r.status != PENDING]
-            schedule_saved = self._check_user(user, placed, schedule_saved)
-        self._drop_changed([r for r in active if r.status == PENDING])
+    def check_if_missing(self, username: str) -> None:
+        """Ask to read the schedule of a user, unless the reading that may be going on now gets it."""
+        self.waiting.add(username)
+        self.wake.set()
 
-    def _check_user(self, user: dict, placed: list[UserRequest], schedule_saved: bool) -> bool:
-        """Check the places of a user, saving the schedule first if needed. Return whether it is saved."""
+    def _without_schedule(self, today: date) -> set[str]:
+        """Return who was waiting for their schedule and still does not have all the days, and forget the others."""
+        waiting = set(self.waiting)
+        self.waiting -= waiting
+        last_day = today + timedelta(days=DAYS_AHEAD - 1)
+        return {username for username in waiting if not self.store.schedule(username, last_day)}
+
+    def refresh(self, only: set[str] | None = None) -> None:
+        """Update the schedule and the places of everyone, the admin first, or only of some."""
+        active = self.store.active_requests(since=box_now())
+        for user in (u for u in self.store.users() if not u["blocked"] and (only is None or u["username"] in only)):
+            self._check_user(user, [r for r in active if r.user_id == user["id"]])
+
+    def _check_user(self, user: dict, active: list[UserRequest]) -> None:
+        """Save the schedule that a user sees in AimHarder, and check their classes with it."""
         try:
-            client = sign_in(self.store, user["username"], user["password"])
-            self.rejected.discard(user["id"])
-            today = box_now().date()
-            # One more day than the website shows, so that it is ready at midnight.
-            days = [today + timedelta(days=offset) for offset in range(DAYS_AHEAD + 1)]
-            classes_by_day = {day: client.classes(day) for day in days}
-            if not schedule_saved:
-                self._save_schedule(classes_by_day)
-                schedule_saved = True
-                self.store.log_download(box_now(), user["username"], DOWNLOADED, "")
-            self._check_places(user["username"], classes_by_day, placed)
+            classes_by_day = self._read_classes(user)
         except (LoginError, SessionExpired, requests.RequestException, ConnectionError) as error:
             LOGGER.warning("Could not check user %s: %s", user["id"], type(error).__name__)
             LOGGER.debug(STACK_TRACE, exc_info=True)
             if isinstance(error, LoginError):
                 self._reject(user)
-            # Without the schedule, the error belongs to the attempt to read it.
-            if not schedule_saved:
-                self.store.log_download(box_now(), user["username"], FAILED, explain(error))
-        return schedule_saved
+            self.store.log_download(box_now(), user["username"], FAILED, explain(error))
+            return
+        self._save_schedule(user["username"], classes_by_day)
+        self._check_places(user["username"], classes_by_day, [r for r in active if r.status != PENDING])
+        self._drop_changed(classes_by_day, [r for r in active if r.status == PENDING])
+
+    def _read_classes(self, user: dict) -> dict[date, list[dict]]:
+        """Read the classes of the next days with the account of a user."""
+        client = sign_in(self.store, user["username"], user["password"])
+        self.rejected.discard(user["id"])
+        today = box_now().date()
+        # One more day than the website shows, so that it is ready at midnight.
+        days = [today + timedelta(days=offset) for offset in range(DAYS_AHEAD + 1)]
+        return {day: client.classes(day) for day in days}
 
     def _reject(self, user: dict) -> None:
         """Ask the user to sign in again, unless they have a new password or have been deleted meanwhile."""
@@ -119,12 +131,15 @@ class Watcher:
         if current and current["password"] == user["password"]:
             self.rejected.add(user["id"])
 
-    def _save_schedule(self, classes_by_day: dict[date, list[dict]]) -> None:
-        """Store the classes of each day, without what belongs to the user who read them."""
+    def _save_schedule(self, username: str, classes_by_day: dict[date, list[dict]]) -> None:
+        """Store the classes that a user sees, and record that they have been read."""
         now = box_now()
-        for day, classes in classes_by_day.items():
-            self.store.save_schedule(day, [{field: c[field] for field in SHARED_FIELDS} for c in classes], now)
-        LOGGER.debug("Schedule saved")
+        schedule = {
+            day: [{field: c[field] for field in SCHEDULE_FIELDS} for c in classes]
+            for day, classes in classes_by_day.items()
+        }
+        self.store.save_schedule(username, schedule, now)
+        self.store.log_download(now, username, DOWNLOADED, "")
 
     def _check_places(self, username: str, classes_by_day: dict[date, list[dict]], placed: list[UserRequest]) -> None:
         """Record the places that the user has in AimHarder, also those got without this app, and the lost ones."""
@@ -155,13 +170,12 @@ class Watcher:
         lost = LOST_WAITING if request.status == WAITLISTED else LOST
         self.store.change_status(request, FAILED, CHANGED if cancelled or moved else lost)
 
-    def _drop_changed(self, pending: list[UserRequest]) -> None:
+    def _drop_changed(self, classes_by_day: dict[date, list[dict]], pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""
         for request in pending:
             day = request.starts_at.date()
-            classes, _ = self.store.schedule(day) or ([], None)
             # A missing class is left alone: AimHarder will tell when booking it.
-            found = next((c for c in classes if c["id"] == request.class_id), None)
+            found = next((c for c in classes_by_day.get(day, []) if c["id"] == request.class_id), None)
             if found and (found["cancelledId"] is not None or start_time(found, day) != request.starts_at):
                 LOGGER.info("Request %s: the class has changed", request.id)
                 self.store.change_status(request, FAILED, CHANGED)

@@ -1,6 +1,6 @@
 """Tests of the schedule refresh and the booking checks, with AimHarder mocked."""
 
-from datetime import date, datetime
+from datetime import datetime, timedelta
 from unittest.mock import Mock, patch
 
 import pytest
@@ -56,23 +56,29 @@ def test_saves_the_schedule_without_personal_data(store, aimharder):
     Watcher(store).refresh()
 
     # Asserts
-    [saved], updated_at = store.schedule(DAY)
+    [saved], updated_at = store.schedule(ANA, DAY)
     assert (saved["className"], updated_at) == (WOD, NOW)
     assert "bookState" not in saved
     assert aimharder.return_value.classes.call_count == DAYS_AHEAD + 1
 
 
-def test_everyone_is_checked_but_only_the_admin_reads_the_schedule(store, aimharder):
+def test_everyone_reads_their_own_schedule_the_admin_first(store, aimharder):
     # Data
     store.save_user(ANA, "buena")
     store.save_user(ADMIN, "buena")
+
+    # Mock methods
+    of_admin = Mock(classes=only_on_day(box_class(WOD_ID, "19", WOD), box_class(3, "20", "OPEN LLAVE")))
+    of_ana = Mock(classes=only_on_day(box_class(WOD_ID, "19", WOD)))
+    aimharder.side_effect = [of_admin, of_ana]
 
     # Invoke method
     Watcher(store).refresh()
 
     # Asserts
     assert [c.args[0] for c in aimharder.call_args_list] == [ADMIN, ANA]
-    assert [e["username"] for e in store.log(bookings=False)] == [ADMIN]
+    seen = {name: [c["className"] for c in store.schedule(name, DAY)[0]] for name in (ADMIN, ANA)}
+    assert seen == {ADMIN: [WOD, "OPEN LLAVE"], ANA: [WOD]}
 
 
 @pytest.mark.parametrize(("book_state", "status"), [(1, "booked"), (0, "waitlisted")])
@@ -170,20 +176,22 @@ def test_nothing_is_recorded_for_a_user_deleted_meanwhile(store, aimharder):
 
 
 @pytest.mark.parametrize("error", [requests.Timeout, ConnectionError, SessionExpired])
-def test_another_user_reads_the_schedule_if_the_first_fails(store, aimharder, error):
+def test_who_fails_keeps_their_last_schedule_and_the_others_go_on(store, aimharder, error):
     # Data
     store.save_user(ADMIN, "buena")
     store.save_user(ANA, "buena")
     watcher = Watcher(store)
 
     # Mock methods
-    aimharder.side_effect = [error, aimharder.return_value]
+    before, after = (Mock(classes=only_on_day(box_class(WOD_ID, hour, WOD))) for hour in ("19", "20"))
+    aimharder.side_effect = [before, before, error, after]
 
     # Invoke method
     watcher.refresh()
+    watcher.refresh()
 
     # Asserts
-    assert store.schedule(DAY) is not None
+    assert [store.schedule(name, DAY)[0][0]["time"] for name in (ADMIN, ANA)] == ["19:00", "20:00"]
     assert watcher.rejected == set()
 
 
@@ -210,20 +218,20 @@ def test_attempts_to_read_the_schedule_are_logged(store, aimharder, error, detai
     assert log == [(NOW, ANA, "downloaded", ""), (NOW, ADMIN, "failed", detail)]
 
 
-@pytest.mark.parametrize("error", [requests.Timeout, LoginError])
-def test_errors_checking_bookings_are_not_logged_as_downloads(store, aimharder, error):
+def test_a_good_password_is_no_longer_rejected_even_if_the_classes_fail(store, aimharder):
     # Data
-    ask(store, status="booked")
-    store.save_user(ADMIN, "buena")
+    user_id = store.save_user(ANA, "buena")
+    watcher = Watcher(store)
+    watcher.rejected.add(user_id)
 
     # Mock methods
-    aimharder.side_effect = [aimharder.return_value, error]
+    aimharder.return_value.classes.side_effect = requests.Timeout
 
     # Invoke method
-    Watcher(store).refresh()
+    watcher.refresh()
 
     # Asserts
-    assert [e["status"] for e in store.log(bookings=False)] == ["downloaded"]
+    assert watcher.rejected == set()
 
 
 def test_rejected_password_is_remembered_until_it_works(store, aimharder):
@@ -402,7 +410,7 @@ def test_pending_requests_are_kept_while_there_is_no_schedule(store, aimharder):
     Watcher(store).refresh()
 
     # Asserts
-    assert store.schedule(date(2027, 1, 7)) is None
+    assert store.schedule(ANA, DAY) is None
     assert result(store, user_id) == ("pending", "")
 
 
@@ -464,6 +472,36 @@ def test_only_who_needs_it_is_checked_between_turns(store):
 
     # Asserts
     assert [call.args[0] for call in refresh.call_args_list] == [None, {ANA}, None]
+
+
+def test_who_waits_for_the_schedule_is_read_again_only_if_it_is_still_missing(store):
+    # Data
+    watcher = Watcher(store)
+    watcher.wake = Mock()
+    for name in (ANA, "luis"):
+        store.save_user(name, "buena")
+    # Luis only has the days that were read yesterday.
+    for name, days in ((ANA, DAYS_AHEAD), ("luis", DAYS_AHEAD - 1)):
+        store.save_schedule(name, {NOW.date() + timedelta(days=n): [] for n in range(days)}, NOW)
+
+    # Mock methods
+    def open_schedule(only):
+        """Both open it while the first turn is still reading."""
+        if only is None:
+            watcher.check_if_missing(ANA)
+            watcher.check_if_missing("luis")
+
+    with (
+        patch.object(watcher, "refresh", side_effect=open_schedule) as refresh,
+        patch("watcher.time.sleep", side_effect=[None, KeyboardInterrupt]),
+        patch("watcher.box_now", return_value=NOW),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        # Invoke method
+        watcher.run()
+
+    # Asserts
+    assert [call.args[0] for call in refresh.call_args_list] == [None, {"luis"}]
 
 
 def test_checking_one_user_does_not_call_aimharder_for_the_others(store, aimharder):

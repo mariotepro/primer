@@ -38,6 +38,8 @@ class FakeAimHarder:
         self.opens_late = timedelta()
         # Slots cancelled or moved to another time: (id, day) -> fields that change.
         self.changes = {}
+        # Slots that the fee of each user does not include, so AimHarder does not show them.
+        self.hidden = defaultdict(set)
         # Planned faults of each user and action. When there are none left, it works as usual.
         self.faults = defaultdict(list)
         self.calls = []
@@ -62,7 +64,7 @@ class FakeAimHarder:
     def classes(self, user, form):
         """Answer the classes of a day, with the places of the user."""
         day = form["day"]
-        return {"bookings": [self.item(user, slot, day) for slot in SLOTS]}
+        return {"bookings": [self.item(user, slot, day) for slot in SLOTS if slot not in self.hidden[user]]}
 
     def item(self, user, slot, day):
         """Return a class like AimHarder does."""

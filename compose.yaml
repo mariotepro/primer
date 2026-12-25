@@ -1,6 +1,6 @@
 services:
   primer:
-    image: ${PRIMER_REGISTRY:?}/primer:1.21
+    image: ${PRIMER_REGISTRY:?}/primer:1.22
     init: true  # So that it stops at once
     restart: unless-stopped
     cap_drop:
