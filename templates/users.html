@@ -1,8 +1,9 @@
 {% extends "base.html" %}
 {% from "request.html" import description with context %}
 
+{% block title %}<h1>Usuarios</h1>{% endblock %}
+
 {% block content %}
-<h1>Usuarios</h1>
 
 {% for person in people %}
 <section class="user">

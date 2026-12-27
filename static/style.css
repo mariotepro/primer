@@ -9,7 +9,11 @@
   --on-accent: #0d1f19;
   --warning: #f0b95c;
   --error: #ff9d94;
+  --pending: #ffd60a;
+  /* What the bar at the bottom takes, which the sign-in page does not have. */
+  --bar: env(safe-area-inset-bottom);
 }
+:root:has(.tabs) { --bar: calc(3.75rem + env(safe-area-inset-bottom)); }
 
 /* A double tap does not zoom, as two quick taps on the buttons are common. Pinching still does. */
 * { box-sizing: border-box; touch-action: manipulation; }
@@ -21,13 +25,15 @@ body {
   font: 1rem/1.4 system-ui, sans-serif;
 }
 
-main { max-width: 40rem; margin: 0 auto; padding: 1rem; }
-header { display: flex; align-items: center; gap: .75rem; margin-bottom: 1.5rem; }
-header .brand { color: inherit; font-size: 1.5rem; font-weight: 700; text-decoration: none; }
+main { max-width: 40rem; margin: 0 auto; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) calc(var(--bar) + 1.5rem) max(1rem, env(safe-area-inset-left)); }
+header { display: flex; align-items: center; gap: .75rem; margin-bottom: 1rem; }
+header > h1, header > strong { margin: 0; font-size: 1.5rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 h1 { font-size: 1.5rem; margin: 0 0 .75rem; }
 .brand { display: flex; align-items: center; gap: .5rem; }
 h2 { font-size: 1.125rem; margin: 1.5rem 0 .5rem; }
+h3 { margin: 1.25rem 0 .5rem; color: var(--muted); font-size: 1rem; font-weight: 600; }
+h2 + #classes > h3:first-child { margin-top: .5rem; }
 small, .muted { color: var(--muted); font-size: .875rem; }
 
 button {
@@ -55,36 +61,12 @@ a.button {
   text-decoration: none;
 }
 
-.menu-button { width: 2.75rem; padding: 0; font-size: 1.25rem; }
-#pages {
-  position: fixed;
-  inset: 0 auto 0 0;
-  width: 16rem;
-  height: 100dvh;
-  max-height: none;
-  margin: 0;
-  padding: max(1rem, env(safe-area-inset-top)) 0;
-  border: 0;
-  border-right: 1px solid var(--border);
-  background: var(--surface);
-  color: inherit;
-}
-@media (prefers-reduced-motion: no-preference) {
-  #pages { translate: -100%; transition: translate .2s, display .2s allow-discrete, overlay .2s allow-discrete; }
-  #pages:popover-open { translate: 0; }
-  @starting-style { #pages:popover-open { translate: -100%; } }
-}
-#pages::backdrop { background: rgb(0 0 0 / 60%); }
-#pages a { display: flex; align-items: center; min-height: 3.25rem; padding: 0 1.5rem; color: inherit; font-size: 1.125rem; text-decoration: none; }
-#pages a:hover { background: var(--border); }
-#pages a[aria-current] { border-left: .25rem solid var(--accent); padding-left: 1.25rem; color: var(--accent); font-weight: 600; }
-
 a.secondary { justify-content: center; border-color: var(--border); color: var(--text); }
 
 .avatar { margin-left: auto; width: 2.75rem; padding: 0; border-radius: 50%; font-size: 1.125rem; }
 #menu {
   position: absolute;
-  inset: 4.25rem max(1rem, calc(50vw - 19rem)) auto auto;
+  inset: calc(3.25rem + max(1rem, env(safe-area-inset-top))) max(1rem, calc(50vw - 19rem)) auto auto;
   min-width: 15rem;
   max-width: calc(100vw - 2rem);
   max-height: calc(100dvh - 5.25rem);
@@ -142,6 +124,13 @@ a.secondary { justify-content: center; border-color: var(--border); color: var(-
 .list li + li { border-top: 1px solid var(--border); }
 .list small, .list strong { display: block; }
 .list small { overflow-wrap: anywhere; }
+.list li button, .list li a.button { justify-content: center; min-width: 7.25rem; }
+.list .few { color: var(--warning); }
+.hour { display: block; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.empty { padding: .75rem 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
+.next li { flex-wrap: wrap; padding: 1rem; }
+.next .hour { font-size: 2rem; line-height: 1.2; }
+.next strong { font-size: 1.25rem; }
 
 .choices { display: grid; gap: .5rem; }
 .choices button { width: 100%; }
@@ -166,7 +155,11 @@ a.button.remove { justify-content: center; }
 
 li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(var(--hue) 75% 50%); }
 
-.status { font-size: .875rem; font-weight: 600; color: var(--muted); }
+.status { display: flex; align-items: center; gap: .375rem; margin-top: .25rem; font-size: .875rem; font-weight: 600; color: var(--muted); }
+.status svg, .dot svg { flex: none; width: 1.125rem; height: 1.125rem; }
+.line, .mark { fill: none; stroke: currentcolor; stroke-width: 2; }
+.mark { stroke: var(--background); }
+.status.pending { color: var(--pending); }
 .status.booked, .status.downloaded { color: var(--accent); }
 .status.waitlisted, .status.missing { color: var(--warning); }
 .status.failed { color: var(--error); }
@@ -176,15 +169,16 @@ li.colored { background: hsl(var(--hue) 35% 17%); border-left: .5rem solid hsl(v
 .user .list { margin: .75rem 0; }
 .actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 1rem; }
 .actions summary { min-height: 2.75rem; padding: .625rem 0; color: var(--error); cursor: pointer; }
-/* What is done right now is solid. What is for later, or only changes what Prímer will do, has just the edge. */
-button.cancel, a.button.cancel { justify-content: center; background: #c9302c; border-color: #c9302c; color: #fff; }
-button.later, button.retry, button.remove, a.button.remove { background: color-mix(in srgb, currentcolor 8%, transparent); border-color: currentcolor; }
+/* What is done right now is solid. Cancelling asks first, so its button in the list is not. What is for later, or only changes what Prímer will do, has just the edge. */
+button.cancel { background: #c9302c; border-color: #c9302c; color: #fff; }
+button.later, button.retry, button.remove, a.button.remove, a.button.cancel { background: color-mix(in srgb, currentcolor 8%, transparent); border-color: currentcolor; }
 button.later { color: var(--accent); }
-button.retry { color: #ffd60a; }
-button.remove, a.button.remove { color: #ff8077; }
+button.retry { color: var(--pending); }
+button.remove, a.button.remove, a.button.cancel { color: #ff8077; }
 button.danger { background: transparent; border-color: var(--error); color: var(--error); }
 
-.days { position: relative; display: flex; gap: .5rem; margin-bottom: 1rem; padding: .375rem .375rem .5rem 0; overflow-x: auto; scrollbar-width: thin; }
+/* It stays in sight, over the classes, down to both edges of the screen. */
+.days { position: sticky; z-index: 1; top: 0; display: flex; gap: .5rem; margin: 0 -1rem .75rem; padding: max(.75rem, env(safe-area-inset-top)) 1rem .75rem; background: var(--background); overflow-x: auto; scrollbar-width: none; }
 .days a {
   position: relative;
   flex: 0 0 3.25rem;
@@ -208,10 +202,11 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 .chosen { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1rem 0; padding: 0; list-style: none; }
 .chosen a { display: flex; align-items: center; min-height: 2.75rem; padding: 0 .875rem; border: 1px solid hsl(var(--hue) 60% 45%); border-radius: 1.375rem; background: hsl(var(--hue) 35% 17%); color: inherit; font-size: .875rem; font-weight: 600; text-decoration: none; }
 
-/* Half outside the corner. The edge keeps the green one visible on the chosen day. */
-.dot { position: absolute; top: -.375rem; right: -.375rem; width: 1rem; height: 1rem; border: 2px solid var(--background); border-radius: 50%; background: #ffd60a; }
-.dot.failed { background: #ff453a; }
-.dot.booked { background: #30d158; }
+/* Half outside the corner. What is under it is hidden, so that its shape stands out. */
+.dot { position: absolute; top: -.375rem; right: -.375rem; display: grid; place-items: center; width: 1.25rem; height: 1.25rem; border-radius: 50%; background: var(--background); color: var(--pending); }
+.dot.failed { color: #ff453a; }
+.dot.waitlisted { color: #ff9f0a; }
+.dot.booked { color: #30d158; }
 
 .filter { margin-bottom: 1rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--surface); }
 .filter summary { padding: .625rem 1rem; font-weight: 600; cursor: pointer; }
@@ -229,9 +224,22 @@ button.danger { background: transparent; border-color: var(--error); color: var(
 
 .notice { padding: .75rem 1rem; border-left: 4px solid var(--error); background: var(--surface); }
 a { color: var(--accent); }
-.toast { position: fixed; inset: auto 1rem max(1rem, env(safe-area-inset-bottom)); max-width: 38rem; margin: 0 auto; border-radius: .5rem; box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / 50%); }
+.toast { position: fixed; z-index: 1; inset: auto 1rem calc(var(--bar) + .75rem); display: flex; align-items: center; gap: .5rem; max-width: 38rem; margin: 0 auto; padding: .5rem .5rem .5rem 1rem; border: 1px solid var(--border); border-radius: .5rem; background: #2c3337; box-shadow: 0 .5rem 1.5rem rgb(0 0 0 / 50%); }
+.toast p { flex: 1; margin: 0; }
+.toast button { background: none; border-color: transparent; color: var(--accent); }
+.toast .close { width: 2.75rem; padding: 0; color: var(--text); }
+/* The end of the page can be read under the notice. */
+body:has(.toast) main { padding-bottom: calc(var(--bar) + 7rem); }
 
-dialog { width: calc(100% - 2rem); max-width: 28rem; padding: 0; border: 1px solid var(--border); border-radius: .75rem; background: var(--background); color: inherit; }
+.tabs { position: fixed; z-index: 1; inset: auto 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 13.333rem)); justify-content: center; padding-bottom: env(safe-area-inset-bottom); border-top: 1px solid var(--border); background: var(--surface); }
+.tabs a { display: grid; align-content: center; justify-items: center; gap: .125rem; min-height: 3.75rem; color: var(--muted); font-size: .8125rem; font-weight: 600; text-decoration: none; }
+.tabs svg { width: 1.625rem; height: 1.625rem; fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.tabs [aria-current] { color: var(--accent); box-shadow: inset 0 .1875rem var(--accent); }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.tabs a:focus-visible { outline-offset: -4px; }
+
+/* Over the bar, like the notices, where the thumb reaches. */
+dialog { margin-bottom: calc(var(--bar) + .75rem); max-height: calc(100dvh - var(--bar) - 1.75rem); width: calc(100% - 2rem); max-width: 28rem; padding: 0; border: 1px solid var(--border); border-radius: .75rem; background: var(--background); color: inherit; }
 dialog::backdrop { background: rgb(0 0 0 / 60%); }
 /* The space is inside, so that only a tap out of the box is a tap on the dialog itself. */
 dialog > div, #failures { padding: 1.25rem; }

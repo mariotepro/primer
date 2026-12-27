@@ -1,0 +1,25 @@
+{# Each status has its own shape, so that it does not depend on telling the colors apart. #}
+{% macro shape(status) %}
+<svg viewBox="0 0 16 16" aria-hidden="true">
+  {%- if status == "booked" %}<circle cx="8" cy="8" r="8" fill="currentColor"/><path d="M4.5 8.2l2.4 2.4 4.6-5" class="mark"/>
+  {%- elif status == "pending" %}<circle cx="8" cy="8" r="6.8" class="line"/><path d="M8 4.5V8l2.3 1.6" class="line"/>
+  {%- elif status == "waitlisted" %}<path d="M8 .8L15.8 15H.2z" fill="currentColor"/>
+  {%- elif status == "failed" %}<rect width="16" height="16" rx="3" fill="currentColor"/><path d="M5 5l6 6M11 5l-6 6" class="mark"/>
+  {%- else %}<circle cx="8" cy="8" r="6.8" class="line"/><path d="M5 8h6" class="line"/>{% endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro toast(messages=(), undo=None) %}
+<div class="toast" role="alert">
+  <p>{{ messages | join(" ") }}</p>
+  {% if undo %}
+  <form method="post" action="{{ undo.address }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="undo" value="1">
+    {% for name, value in undo.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+    <button>Deshacer</button>
+  </form>
+  {% endif %}
+  <button class="close" type="button" aria-label="Cerrar aviso">✕</button>
+</div>
+{% endmacro %}

@@ -8,6 +8,7 @@ import time
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from ipaddress import ip_address, ip_network
 from pathlib import Path
@@ -56,10 +57,10 @@ from store import (
     token_hash,
 )
 from watcher import CHANGED, DAYS_AHEAD, GONE, GONE_WAITING, LOST, LOST_WAITING, Watcher, has_place
-from weekly import missing_days, plan_fixed, typical_classes
+from weekly import missing_days, plan_fixed, typical_classes, unopened
 
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.1"
+VERSION = "2.2"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -112,10 +113,28 @@ HUES = {
     "OPEN FITBOX": 320,
 }
 
+MONTHS = (
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+)
+AFTERNOON = "14:00"
+
 # When a day has several requests, its dot shows the first of these.
 STATUS_PRIORITY = (FAILED, PENDING, WAITLISTED, BOOKED)
 
 USERNAME = "username"
+# Category of the flashed data with which the button "Deshacer" undoes what the message tells.
+UNDO = "undo"
 # Token of each account with an open session in this browser.
 TOKENS = "tokens"
 CLASS_TYPES = "class_types"
@@ -158,6 +177,10 @@ NOT_CONFIRMED = (
 ALREADY_GONE = (
     "AimHarder ya no tenía esta clase a tu nombre, así que no había nada que cancelar. La hemos quitado de tus clases."
 )
+ALREADY_BOOKED = {
+    BOOKED: "Prímer ya ha reservado esta clase. Si no vas a ir, cancélala.",
+    WAITLISTED: "Prímer ya te ha apuntado en la lista de espera de esta clase. Si no vas a ir, cancélala.",
+}
 STILL_YOURS = "Ese día todavía tienes a tu nombre {}. Si no vas a ir, cancela también."
 BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administrador."
 SESSION_OVER = "Tu sesión se ha cerrado. Vuelve a entrar."
@@ -271,6 +294,40 @@ def weekday(moment: date) -> str:
     return WEEKDAYS[moment.weekday()]
 
 
+@site.app_template_filter("every")
+def every(weekday_number: int) -> str:
+    """Return in Spanish that something happens on a weekday of every week."""
+    name = WEEKDAYS[weekday_number]
+    return f"todos los {name}{'' if name.endswith('s') else 's'}"
+
+
+@site.app_template_filter("day_name")
+def day_name(day: date) -> str:
+    """Return a day in Spanish, saying whether it is today or tomorrow."""
+    name = f"{WEEKDAYS[day.weekday()]} {day.day} de {MONTHS[day.month - 1]}"
+    near = {0: "Hoy", 1: "Mañana"}.get(day.toordinal() - box_now().toordinal())
+    return f"{near}, {name}" if near else name.capitalize()
+
+
+@site.app_template_filter("by_part")
+def by_part(classes: list[dict]) -> list[tuple[str, list[dict]]]:
+    """Split the classes, which are in order, into those of the morning and those of the afternoon."""
+    parts = {"Por la mañana": [], "Por la tarde": []}
+    for item in classes:
+        hour = item["slot"].hour if "slot" in item else f"{item['starts_at']:%H:%M}"
+        parts["Por la mañana" if hour < AFTERNOON else "Por la tarde"].append(item)
+    return [(name, items) for name, items in parts.items() if items]
+
+
+@site.app_template_filter("free_places")
+def free_places(item: dict) -> int | None:
+    """Return how many places are left in a class, or None if AimHarder does not say it with numbers."""
+    try:
+        return max(int(item["limit"]) - int(item["ocupation"]), 0)
+    except (TypeError, ValueError):
+        return None
+
+
 @site.app_template_filter("hue")
 def hue(class_type: str) -> int:
     """Return the color of a class type. An unknown one gets a color from its name, so it is always the same."""
@@ -349,10 +406,19 @@ def note_button(answer: Response) -> Response:
             "form": {k: v[:MAX_NOTED] for k, v in request.form.items() if k != "csrf_token"},
             "request": g.get("asked"),
             "code": answer.status_code,
-            "told": [text for _, text in session.get("_flashes", [])],
+            "told": [text for category, text in session.get("_flashes", []) if category != UNDO],
         }
         note(current_app.config["STORE"], g.user["username"], FROM_USER, request.endpoint, detail)
     return answer
+
+
+def tell(message: str, address: str = "", **fields: object) -> None:
+    """Tell the user what a button has done, with the form that undoes it if there is one. Undoing is not told."""
+    if UNDO in request.form:
+        return
+    flash(message)
+    if address:
+        flash({"address": address, "fields": fields}, UNDO)
 
 
 def record_visit(user: dict) -> None:
@@ -708,16 +774,21 @@ def fix_class() -> Response:
     elif slot not in fixed and len(fixed) >= MAX_FIXED:
         flash(TOO_MANY_FIXED)
     else:
+        # Undoing it would also drop what the user had asked for before.
+        can_undo = all(r["status"] in ALREADY_BOOKED for r in requests_of(slot, now))
         store.fix_class(g.user["id"], slot)
         plan_fixed(store, g.user, schedule_days(now), now)
-    return redirect(url_for(FIXED_CLASSES, dia=slot.weekday))
+        address = url_for("site.unfix_class") if can_undo else ""
+        tell(f"{slot.class_name} fijada {every(slot.weekday)}.", address, **asdict(slot))
+    # It may be undoing what was done from another page.
+    return go_back() if "every_week" in request.form else redirect(url_for(FIXED_CLASSES, dia=slot.weekday))
 
 
 @site.post("/clases-fijas/quitar")
 def unfix_class() -> Response:
     """Stop wanting a class every week."""
     slot = form_slot()
-    stop_fixing(slot)
+    stop_fixing(slot, url_for("site.fix_class"))
     return redirect(url_for(FIXED_CLASSES, dia=slot.weekday))
 
 
@@ -731,14 +802,27 @@ def form_slot() -> Slot:
         abort(requests.codes.bad_request)
 
 
-def stop_fixing(slot: Slot) -> None:
+def requests_of(slot: Slot, now: datetime) -> list[dict]:
+    """Return the user's next classes of a slot."""
+    return [r for r in classes_of(g.user["id"], now) if Slot.of(r["class_name"], r["starts_at"]) == slot]
+
+
+def stop_fixing(slot: Slot, undo_address: str, **undo_fields: object) -> None:
     """Drop a fixed class and its requests, telling which places the user still has."""
-    now = box_now()
-    current_app.config["STORE"].unfix_class(g.user["id"], slot, now)
-    kept = [r["starts_at"] for r in classes_of(g.user["id"], now) if Slot.of(r["class_name"], r["starts_at"]) == slot]
+    now, store = box_now(), current_app.config["STORE"]
+    before = requests_of(slot, now)
+    store.unfix_class(g.user["id"], slot, now)
+    kept = [r["starts_at"] for r in requests_of(slot, now)]
     if kept:
         dates = " y ".join(f"{day:%d/%m}" for day in kept)
         flash(f"Ya no es una clase fija, pero no hemos cancelado la del {dates}. Si no vas a ir, cancélala.")
+        return
+    # Fixing it again asks for every date not open yet. It only undoes this if those are the ones that there were.
+    days = schedule_days(now)
+    again = {starts_at for _, _, starts_at in unopened(store, g.user, {slot}, days, now)}
+    can_undo = again == {r["starts_at"] for r in before if r["status"] == PENDING} and len(again) == len(before)
+    address = undo_address if can_undo else ""
+    tell(f"{slot.class_name} ya no es fija.", address, **asdict(slot), **undo_fields)
 
 
 def next_dates(asked: list[dict]) -> dict[Slot, datetime]:
@@ -787,10 +871,21 @@ def add_request() -> Response:
     chosen = next((c for c in classes if c["id"] == class_id), None)
     store = current_app.config["STORE"]
     if chosen and may_ask(chosen):
-        store.add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"], box_now())
+        now = box_now()
+        store.add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"], now)
+        if chosen["starts_at"] - OPENS_BEFORE > now:
+            tell_programmed(chosen)
     elif not chosen:
         flash("Esa clase ya no está disponible. Elige otra en el horario.")
     return go_back()
+
+
+def tell_programmed(chosen: dict) -> None:
+    """Tell that a class will be booked, with the button to undo it. If it opens at once, its box shows how it goes."""
+    asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+    request_id = next(r["id"] for r in asked if (r["class_id"], r["starts_at"]) == (chosen["id"], chosen["starts_at"]))
+    address = url_for("site.remove_request", request_id=request_id, dia=request.values.get("dia"))
+    tell(f"{chosen['className']} programada.", address)
 
 
 def may_ask(chosen: dict) -> bool:
@@ -821,10 +916,26 @@ def remove_request(request_id: int) -> Response:
     """Drop a request that has no place in AimHarder or, if it is of a fixed class, those of every week."""
     item = next((r for r in classes_of(g.user["id"], box_now()) if r["id"] == request_id), None)
     if item and "every_week" in request.form:
-        stop_fixing(Slot.of(item["class_name"], item["starts_at"]))
-    else:
-        current_app.config["STORE"].remove_request(g.user["id"], request_id)
+        address = url_for("site.fix_class", dia=request.values.get("dia"))
+        stop_fixing(Slot.of(item["class_name"], item["starts_at"]), address, every_week=1)
+        return go_back()
+    if item and item["status"] in ALREADY_BOOKED:
+        # It has opened since the page was shown.
+        flash(ALREADY_BOOKED[item["status"]])
+        return go_back()
+    current_app.config["STORE"].remove_request(g.user["id"], request_id)
+    if item:
+        tell_removed(item)
     return go_back()
+
+
+def tell_removed(item: dict) -> None:
+    """Tell that a class will not be booked, with the button to ask for it again."""
+    # Asking again for one that has failed, or that waits for a penalty to end, would try it now.
+    can_undo = item["status"] == PENDING and not item["retry_at"]
+    address = url_for("site.add_request", dia=request.values.get("dia")) if can_undo else ""
+    day = item["starts_at"].date().isoformat()
+    tell(f"{item['class_name']} quitada.", address, day=day, class_id=item["class_id"])
 
 
 @site.post("/avisos")

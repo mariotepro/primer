@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% block title %}<h1>Datos que guardamos</h1>{% endblock %}
+
 {% block content %}
-<h1>Datos que guardamos</h1>
 
 <p>Prímer reserva tus clases en AimHarder en cuanto se abren, tres días antes. Para hacerlo necesita guardar algunos datos tuyos.</p>
 <p>Prímer no es una aplicación oficial de AimHarder ni del box. Tampoco puede garantizarte una plaza.</p>
@@ -46,6 +47,7 @@
 <h2>Cookies</h2>
 <p>Usamos una sola cookie, un archivo pequeño que recuerda en este dispositivo las cuentas con las que has entrado. Si cierras la sesión de todas tus cuentas, desaparece.</p>
 <p>Si activas los avisos, tu navegador también recuerda en qué cuentas lo has hecho, para que sigan funcionando cuando vuelvas a entrar. Lo olvida cuando los desactivas.</p>
+<p>Mientras tienes Prímer abierto, tu navegador recuerda qué día mirabas en cada página y por dónde ibas. Lo olvida cuando cierras Prímer.</p>
 <p>La sesión se cierra sola si pasas {{ session_unused }} días sin usar Prímer, y como mucho al año de entrar. También se cierra si entras con una contraseña nueva en otro dispositivo, o si pulsas «Cerrar mis otras sesiones» en <a href="{{ url_for('site.profile') }}">tu perfil</a>.</p>
 
 {% if not g.user %}<a class="button" href="{{ url_for('site.sign_in') }}">Volver a la entrada</a>{% endif %}

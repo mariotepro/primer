@@ -6,7 +6,7 @@ import re
 import pytest
 from fake_aimharder import CUT_BEFORE, WOD
 from playwright.sync_api import expect, sync_playwright
-from world import ANA, OPENS, PASSWORD
+from world import ANA, OPENS, PASSWORD, wait_until
 
 PLACE = (WOD, "20270107")
 THURSDAY = "/?dia=2027-01-07"
@@ -154,18 +154,85 @@ def test_a_failure_is_shown_over_the_page_until_it_is_understood(world, page):
     expect(window).to_have_count(0)
 
 
-def test_the_menu_opens_and_closes(world, page):
+def tab(page, name):
+    """Return a page of the bar."""
+    return page.locator(".tabs").get_by_role("link", name=name)
+
+
+def test_each_page_of_the_bar_remembers_its_day_and_place(world, page):
     # Data
-    menu = page.locator("#pages")
+    page.get_by_role("button", name="Programar WOD").wait_for()
+    # So that there is something to scroll.
+    page.set_viewport_size({"width": 390, "height": 400})
+    page.evaluate("scrollTo(0, 60)")
 
     # Invoke method
-    page.get_by_role("button", name="Menú", exact=True).click()
-    expect(menu).to_be_visible()
-    menu.get_by_role("link", name="Mis clases").click()
+    tab(page, "Mis clases").click()
+    expect(page.get_by_role("heading", name="Mis clases")).to_be_visible()
+    is_marked = tab(page, "Mis clases").get_attribute("aria-current")
+    tab(page, "Horario").click()
 
     # Asserts
-    expect(page.get_by_role("heading", name="Mis clases")).to_be_visible()
-    expect(menu).to_be_hidden()
+    expect(page.get_by_role("heading", name="Jueves 7 de enero")).to_be_visible()
+    wait_until(lambda: page.evaluate("scrollY") == 60, "it is where the user was")
+    tab(page, "Horario").click()
+    wait_until(lambda: page.evaluate("scrollY") == 0, "it goes to the top")
+    assert is_marked == "page"
+    # Any other way of opening it starts at the top.
+    page.goto("/clases-fijas")
+    assert page.evaluate("scrollY") == 0
+
+
+def test_undoing_over_the_bar_without_reloading(world, page):
+    # Data
+    ask(page)
+    page.evaluate("window.isSamePage = true")
+    toast, bar = page.locator(".toast"), page.locator(".tabs")
+    expect(toast).to_contain_text("WOD programada.")
+    is_over_the_bar = toast.bounding_box()["y"] + toast.bounding_box()["height"] < bar.bounding_box()["y"]
+
+    # Invoke method
+    toast.get_by_role("button", name="Deshacer").click()
+
+    # Asserts
+    expect(page.get_by_role("button", name="Programar WOD")).to_be_visible()
+    expect(toast).to_have_count(0)
+    assert is_over_the_bar
+    assert page.evaluate("window.isSamePage")
+
+
+@pytest.mark.parametrize("way", ["close", "other day"])
+def test_a_notice_stays_until_it_is_closed_or_another_day_is_chosen(world, page, way):
+    # Data
+    ask(page)
+    toast = page.locator(".toast")
+    expect(toast).to_be_visible()
+
+    # Invoke method
+    if way == "close":
+        toast.get_by_role("button", name="Cerrar aviso").click()
+    else:
+        page.locator('.days a[href*="2027-01-08"]').click()
+
+    # Asserts
+    expect(toast).to_have_count(0)
+
+
+def test_without_connection_the_question_does_not_hide_the_notice(world, page):
+    # Data
+    ask(page)
+    world.go_to(OPENS)
+    page.get_by_role("link", name="Cancelar WOD").click(timeout=10_000)
+
+    # Invoke method
+    page.context.set_offline(True)
+    page.get_by_role("button", name="Sí, cancelar").click()
+
+    # Asserts
+    expect(page.locator(".toast")).to_contain_text("No hay conexión con Prímer")
+    expect(page.locator("dialog[open]")).to_have_count(0)
+    page.context.set_offline(False)
+    assert ANA in world.box.places[PLACE]
 
 
 def test_the_browser_loads_the_app_but_nothing_else(world, page, errors):

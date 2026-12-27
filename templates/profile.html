@@ -1,6 +1,7 @@
 {% extends "base.html" %}
+{% block title %}<h1>Mi perfil</h1>{% endblock %}
+
 {% block content %}
-<h1>Mi perfil</h1>
 <form method="post" class="fields">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Nombre
@@ -22,7 +23,6 @@
   <p data-state="iphone" hidden>Para recibir avisos en el iPhone o el iPad, añade Prímer a la pantalla de inicio. En Safari, pulsa el botón de compartir y después «Añadir a pantalla de inicio». Abre Prímer desde ahí y vuelve a tu perfil.</p>
   <p data-state="blocked" hidden>Este dispositivo no deja que Prímer te avise. Permite las notificaciones de Prímer en los ajustes del dispositivo o del navegador y vuelve aquí.</p>
   <p data-state="unsupported" hidden>Este navegador no puede recibir avisos. Actualízalo o prueba con otro.</p>
-  <p class="notice" role="alert" hidden></p>
 </section>
 
 <h2>Cuenta de AimHarder</h2>

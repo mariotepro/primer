@@ -412,7 +412,7 @@ def test_a_place_that_changes_in_aimharder_is_told_once(world, change):
     # Invoke method
     ana.sign_in(ANA)
     told = wait_until(ana.failures, "it is told")
-    number = ana.request_id()
+    number = re.search(r'name="request_id" value="(\d+)"', ana.get("/").text)[1]
     ana.post("/avisos", request_id=number)
 
     # Asserts

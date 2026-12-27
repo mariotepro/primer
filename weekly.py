@@ -1,6 +1,6 @@
 """Classes that the users want every week."""
 
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime
 
 from aimharder import start_time
@@ -23,13 +23,20 @@ def plan_fixed(store: Store, user: Mapping, days: Iterable[date], now: datetime)
 
     If it is already open, the user decides: booking at once, without asking, could cost them a penalty.
     """
-    fixed = set(store.fixed_classes(user["id"]))
-    for day in days if fixed else ():
+    for class_id, name, starts_at in unopened(store, user, set(store.fixed_classes(user["id"])), days, now):
+        store.plan_class(user["id"], class_id, name, starts_at)
+
+
+def unopened(
+    store: Store, user: Mapping, slots: set[Slot], days: Iterable[date], now: datetime
+) -> Iterator[tuple[int, str, datetime]]:
+    """Return the number, the name and the start of the classes of some slots that have not opened yet."""
+    for day in days if slots else ():
         classes, _ = store.schedule(user["username"], day) or ([], None)
         for item in classes:
             name, starts_at = item["className"], start_time(item, day)
-            if Slot.of(name, starts_at) in fixed and item["cancelledId"] is None and starts_at - OPENS_BEFORE > now:
-                store.plan_class(user["id"], item["id"], name, starts_at)
+            if Slot.of(name, starts_at) in slots and item["cancelledId"] is None and starts_at - OPENS_BEFORE > now:
+                yield item["id"], name, starts_at
 
 
 def missing_days(store: Store, user: Mapping, days: Iterable[date], asked: list[dict], now: datetime) -> list[dict]:

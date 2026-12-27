@@ -3,20 +3,30 @@
 
 {% block scripts %}<script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
 
+{% block title %}<h1>Mis clases</h1>{% endblock %}
+
+{% macro row(item) %}
+<li class="colored" style="--hue: {{ item.class_name | hue }}">
+  {{ description(item) }}
+  {% if item.status == "missing" %}
+  <a class="button secondary" href="{{ url_for('site.schedule', dia=item.starts_at.date()) }}" aria-label="Ver día {{ item.starts_at.strftime('%d/%m') }}">Ver día</a>
+  {% else %}{{ choices(item) }}{% endif %}
+</li>
+{% endmacro %}
+
 {% block content %}
-<h1>Mis clases</h1>
 <div data-live data-state="{{ state }}" data-state-address="{{ url_for('site.changes') }}">
 {% if asked %}
-<ul class="list">
-  {% for item in asked %}
-  <li class="colored" style="--hue: {{ item.class_name | hue }}">
-    {{ description(item) }}
-    {% if item.status == "missing" %}
-    <a class="button secondary" href="{{ url_for('site.schedule', dia=item.starts_at.date()) }}" aria-label="Ver día {{ item.starts_at.strftime('%d/%m') }}">Ver día</a>
-    {% else %}{{ choices(item) }}{% endif %}
-  </li>
-  {% endfor %}
-</ul>
+{% set next = asked | selectattr("status", "equalto", "booked") | first %}
+{% set others = asked | reject("equalto", next) | list %}
+{% if next %}
+<h2>Tu próxima clase</h2>
+<ul class="list next">{{ row(next) }}</ul>
+{% endif %}
+{% if others %}
+<h2>{{ "Las demás" if next else "Tus clases" }}</h2>
+<ul class="list">{% for item in others %}{{ row(item) }}{% endfor %}</ul>
+{% endif %}
 {% else %}
 <p>Todavía no tienes clases. <a href="{{ url_for('site.schedule') }}">Elige una en el horario</a></p>
 {% endif %}

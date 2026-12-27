@@ -1,5 +1,6 @@
 """Tests of the website, with AimHarder mocked."""
 
+import html
 import json
 import logging
 import re
@@ -19,6 +20,7 @@ from conftest import ADMIN, BOOKING_ID, box_class, penalize, set_status
 from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED, Slot
 from watcher import CHANGED, GONE, GONE_WAITING, LOST, LOST_WAITING, Watcher
 from web import (
+    ALREADY_BOOKED,
     COOKIE,
     LATE,
     MAX_ACTIVATIONS,
@@ -38,7 +40,9 @@ from web import (
     TOO_MANY_PENDING,
     TOO_MANY_SIGN_INS,
     VERSION,
+    by_part,
     create_app,
+    day_name,
     day_statuses,
     failures_title,
     hue,
@@ -1299,7 +1303,7 @@ def test_the_panel_shows_what_each_user_is_doing(app, store, watcher):
     # Asserts
     assert PANEL in home.text
     assert ANA in page.text
-    assert "lunes 11/01 · 19:00" in page.text
+    assert "Lunes 11 de enero" in page.text
     assert "Última visita el 04/01/2027 a las 12:00" in page.text
     assert "Todavía no ha entrado" in page.text
     assert "AimHarder no acepta su contraseña" in page.text
@@ -1952,3 +1956,254 @@ def test_the_admin_is_told_about_the_users_that_are_new(app, store):
     assert [(n.username, n.title, n.page) for n in store.due_notices(NOW, NOW)] == [
         (ADMIN, "Hay un usuario nuevo", PANEL)
     ]
+
+
+def undo(client, page):
+    """Press the button "Deshacer" of a page and return the page that follows, or nothing if there is no button."""
+    form = re.search(r'<form method="post" action="([^"]+)">((?:(?!</form>).)*)<button>Deshacer', page.text, re.DOTALL)
+    if not form:
+        return None
+    data = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form[2]))
+    return client.post(html.unescape(form[1]), data=data, follow_redirects=True)
+
+
+def told(page):
+    """Return the text of the notice over the bar."""
+    # The last one is the empty one that the browser fills in.
+    return re.findall(r'<div class="toast" role="alert">\s*<p>(.*?)</p>', page.text)[0]
+
+
+def asked(store):
+    """Return the days of the classes of Ana, with their statuses."""
+    return [(f"{r['starts_at']:%d/%m}", r["status"]) for r in store.user_requests(store.user(ANA)["id"], NOW)]
+
+
+@pytest.mark.parametrize("path", [REQUESTS, f"{REQUESTS}?dia={MONDAY}"])
+def test_programming_and_dropping_a_class_can_be_undone(app, store, path):
+    # Data
+    client = browser(app)
+    day = path.partition("?")[2]
+
+    # Invoke method
+    programmed = client.post(path, data={"day": MONDAY, "class_id": WOD_ID}, follow_redirects=True)
+    undone = undo(client, programmed)
+    after_undoing = asked(store)
+    ask(client)
+    dropped = client.post(f"/reservas/1/quitar?{day}", follow_redirects=True)
+    after_dropping = asked(store)
+    recovered = undo(client, dropped)
+
+    # Asserts
+    assert [told(programmed), told(dropped)] == ["WOD programada.", "WOD quitada."]
+    assert [told(undone), told(recovered)] == ["", ""]
+    assert after_undoing == after_dropping == []
+    assert asked(store) == [("11/01", "pending")]
+    # It stays in the page of the button.
+    assert ("<h1>Horario</h1>" if day else "<h1>Mis clases</h1>") in recovered.text
+
+
+def test_a_class_that_is_booked_at_once_is_not_told_as_programmed(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = ask(client, day=NOW.date().isoformat())
+
+    # Asserts
+    assert told(page) == ""
+    assert "Reservando…" in page.text
+
+
+@pytest.mark.parametrize("status", ["booked", "waitlisted"])
+def test_undoing_too_late_says_that_the_class_is_already_booked(app, store, status):
+    # Data
+    client = browser(app)
+    page = ask(client)
+    set_status(store, 1, status)
+
+    # Invoke method
+    answer = undo(client, page)
+
+    # Asserts
+    assert told(answer) == ALREADY_BOOKED[status]
+    assert asked(store) == [("11/01", status)]
+
+
+@pytest.mark.parametrize("reason", ["failed", "penalty"])
+def test_a_class_that_would_be_tried_at_once_is_dropped_without_undoing(app, store, reason):
+    # Data
+    client = browser(app)
+    ask(client)
+    if reason == "failed":
+        set_status(store, 1, "failed")
+    else:
+        penalize(store, store.pending(STARTS, NOW)[0], NOW, "Penalización")
+
+    # Invoke method
+    page = client.post("/reservas/1/quitar", follow_redirects=True)
+
+    # Asserts
+    assert told(page) == "WOD quitada."
+    assert undo(client, page) is None
+
+
+def test_fixing_and_dropping_a_fixed_class_can_be_undone(app, store):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    fixed = fix(client)
+    undo(client, fixed)
+    after_undoing = asked(store)
+    fix(client)
+    dropped = fix(client, f"{FIXED}/quitar")
+    after_dropping = asked(store)
+    recovered = undo(client, dropped)
+
+    # Asserts
+    assert [told(fixed), told(dropped)] == ["WOD fijada todos los lunes.", "WOD ya no es fija."]
+    assert after_undoing == after_dropping == []
+    assert asked(store) == [("11/01", "pending")]
+    assert "Fija cada lunes" in recovered.text
+
+
+def test_dropping_every_week_is_undone_without_leaving_the_page(app, store):
+    # Data
+    client = browser(app)
+    fix(client)
+    page = client.post("/reservas/1/quitar", data={"every_week": 1}, follow_redirects=True)
+
+    # Invoke method
+    recovered = undo(client, page)
+
+    # Asserts
+    assert "<h1>Mis clases</h1>" in recovered.text
+    assert "Programada · Fija cada lunes" in recovered.text
+
+
+def test_fixing_a_class_already_asked_for_cannot_be_undone(app, store):
+    # Data
+    client = browser(app)
+    ask(client)
+
+    # Invoke method
+    page = fix(client)
+
+    # Asserts
+    # Undoing it would also drop the class of that day, which was asked for before.
+    assert undo(client, page) is None
+    assert asked(store) == [("11/01", "pending")]
+
+
+@pytest.mark.parametrize("change", ["dropped day", "failed"])
+def test_a_fixed_class_is_not_recovered_if_it_would_not_be_as_before(app, store, change):
+    # Data
+    client = browser(app)
+    fix(client)
+    if change == "failed":
+        set_status(store, 1, "failed")
+    else:
+        client.post("/reservas/1/quitar", follow_redirects=True)
+
+    # Invoke method
+    page = fix(client, f"{FIXED}/quitar")
+
+    # Asserts
+    assert told(page) == "WOD ya no es fija."
+    assert undo(client, page) is None
+
+
+def test_what_undoes_a_button_is_not_kept_with_what_the_user_was_told(app, store):
+    # Invoke method
+    ask(browser(app))
+
+    # Asserts
+    [details] = [s[-1] for s in steps(store) if "site.add_request" in s]
+    assert details["told"] == ["WOD programada."]
+
+
+@pytest.mark.parametrize(
+    ("places", "text"),
+    [
+        ({"ocupation": 0}, "BOX 6 • Quedan 18 de 18 plazas"),
+        ({"ocupation": 17}, "BOX 6 • Queda 1 de 18 plazas"),
+        ({"ocupation": 18}, "BOX 6 • Llena. Te apuntaremos en la lista de espera si hay sitio"),
+        ({"ocupation": 20}, "BOX 6 • Llena"),
+        ({"ocupation": None}, "<small>BOX 6</small>"),
+        ({"limit": "muchas"}, "<small>BOX 6</small>"),
+    ],
+)
+def test_the_schedule_says_how_many_places_are_left(app, store, places, text):
+    # Data
+    client = browser(app)
+    item = {**box_class(WOD_ID, "19", "WOD"), "boxName": "The Monkey box / BOX 6", **places}
+    store.save_schedule(ANA, {NOW.date(): [item]}, NOW)
+
+    # Invoke method
+    page = client.get(HOME)
+
+    # Asserts
+    assert text in page.text
+
+
+def test_the_schedule_says_when_a_class_opens(app):
+    # Invoke method
+    page = browser(app).get(HOME, query_string={"dia": MONDAY})
+
+    # Asserts
+    assert "Se abre el viernes 08/01 a las 19:00" in page.text
+    assert "plazas" not in page.text
+
+
+def test_my_classes_start_with_the_next_place(app, store):
+    # Data
+    client = browser(app)
+    ask(client, day=NOW.date().isoformat())
+    without_places = client.get(MY_CLASSES)
+    ask(client)
+    set_status(store, 2, "booked")
+
+    # Invoke method
+    page = client.get(MY_CLASSES)
+
+    # Asserts
+    assert "Tus clases" in without_places.text
+    assert "Tu próxima clase" not in without_places.text
+    order = [page.text.index(t) for t in ("Tu próxima clase", "Lunes 11 de enero", "Las demás", "Hoy, lunes 4 de enero")]
+    assert order == sorted(order)
+
+
+@pytest.mark.parametrize(
+    ("day", "text"),
+    [
+        (date(2027, 1, 4), "Hoy, lunes 4 de enero"),
+        (datetime(2027, 1, 5, 0, 30), "Mañana, martes 5 de enero"),
+        (date(2027, 2, 6), "Sábado 6 de febrero"),
+    ],
+)
+def test_the_name_of_a_day(aimharder, day, text):
+    # Invoke method and asserts
+    assert day_name(day) == text
+
+
+def test_the_classes_are_split_by_part_of_the_day():
+    # Data
+    early, late = {"starts_at": datetime(2027, 1, 4, 13, 59)}, {"starts_at": datetime(2027, 1, 4, 14, 0)}
+    fixed = {"slot": Slot(0, "07:30", "WOD")}
+
+    # Invoke method and asserts
+    assert by_part([fixed, early, late]) == [("Por la mañana", [fixed, early]), ("Por la tarde", [late])]
+    assert by_part([late]) == [("Por la tarde", [late])]
+    assert by_part([]) == []
+
+
+def test_there_is_no_bar_in_the_sign_in_page(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    page = client.get(SIGN_IN, query_string={"otra": 1})
+
+    # Asserts
+    assert 'class="tabs"' not in page.text
+    assert 'class="tabs"' in client.get(HOME).text

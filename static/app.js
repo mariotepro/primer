@@ -47,7 +47,12 @@ async function showDay(address) {
   const position = document.querySelector(".days").scrollLeft;
   const filterIsOpen = Boolean(document.querySelector(".filter")?.open);
   main.querySelector(".filter")?.toggleAttribute("open", filterIsOpen);
+  // The new day starts from its first class, with the bar of days still in sight.
+  const top = document.querySelector("header").getBoundingClientRect().bottom + scrollY;
   document.querySelector("main").replaceWith(main);
+  scrollTo(0, Math.min(scrollY, top));
+  // It was about a class of the other day, and undoing it would go back there.
+  document.querySelector("#toasts").replaceChildren();
   document.querySelector(".days").scrollLeft = position;
   history.replaceState(null, "", address);
 }
