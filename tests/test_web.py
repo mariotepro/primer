@@ -1,5 +1,6 @@
 """Tests of the website, with AimHarder mocked."""
 
+import json
 import logging
 import re
 import runpy
@@ -992,6 +993,44 @@ def test_a_lost_answer_is_settled_by_looking_at_the_place(app, store, box, class
     # Asserts
     assert ("AimHarder no ha cancelado la clase" if left else "Hemos cancelado tu clase en AimHarder") in page.text
     assert [r["status"] for r in store.user_requests(1, since=NOW)] == left
+
+
+def steps(store):
+    """Return what has been kept to find out what went wrong, in order."""
+    with store._transaction() as db:
+        return [(r["source"], r["action"], json.loads(r["detail"])) for r in db.execute("SELECT * FROM steps")]
+
+
+def test_what_happens_when_cancelling_is_kept(app, store, box):
+    # Data
+    client = booked(app, store)
+    client.get(CANCEL)
+
+    # Invoke method
+    client.post(CANCEL, data={"csrf_token": "secreto", "accept_loss": "1"})
+
+    # Asserts
+    asked, question, before, after, button = steps(store)
+    assert asked[1] == "site.add_request"
+    assert question[1] == "site.confirm_cancel"
+    assert before == ("aimharder", "class before cancelling", BOOKED_WOD)
+    assert after == ("aimharder", "class after cancelling", FREE_WOD)
+    assert button[:2] == ("user", "site.cancel_place")
+    assert button[2]["form"] == {"accept_loss": "1"}
+    assert button[2]["request"]["status"] == "booked"
+    assert button[2]["told"] == ["Hemos cancelado tu clase en AimHarder."]
+
+
+def test_a_class_is_cancelled_even_if_it_cannot_be_noted(app, store, box):
+    # Data
+    client = booked(app, store)
+
+    # Invoke method
+    with patch.object(store, "save_step", side_effect=sqlite3.OperationalError):
+        client.post(CANCEL)
+
+    # Asserts
+    assert store.user_requests(1, since=NOW) == []
 
 
 def test_a_booking_number_is_enough_to_cancel(app, store, box):

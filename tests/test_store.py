@@ -449,6 +449,26 @@ def test_only_the_app_can_read_the_database(store):
     assert mode == 0o600
 
 
+def test_old_steps_those_that_do_not_fit_and_those_of_deleted_users_are_deleted(store):
+    # Data
+    now = datetime(2027, 1, 4)
+    store.save_user(ADMIN, "buena")
+    ana = store.save_user("ana@box.es", "buena")
+
+    # Invoke method
+    store.save_step(ADMIN, now - LOG_KEPT - timedelta(seconds=1), "user", "old", "")
+    with patch("store.MAX_STEPS", 3):
+        for number in range(4):
+            store.save_step(ADMIN, now, "user", str(number), "")
+    store.save_step("ana@box.es", now, "user", "hers", "")
+    store.delete_user(ana)
+    store.save_step("ana@box.es", now, "user", "late", "")
+
+    # Asserts
+    with store._transaction() as db:
+        assert [row["action"] for row in db.execute("SELECT action FROM steps ORDER BY id")] == ["1", "2", "3"]
+
+
 def test_old_accesses_and_those_that_do_not_fit_are_deleted(store):
     # Data
     now = datetime(2027, 1, 4)

@@ -223,6 +223,7 @@ El servidor lo comprueba en cada petición. Quien no ha entrado solo ve la entra
 |---|---|---|
 | Actividad (`log`) | Intentos de reservar y de leer el horario | 30 días |
 | Accesos (`accesses`) | Entradas, fallos y lo que hace el administrador | 30 días, 10.000 como mucho |
+| Pasos (`steps`) | Lo que hace el usuario con sus clases, lo que se envía a AimHarder y lo que contesta, por orden | 30 días, 20.000 como mucho |
 | Respuestas (`answers`) | Lo que contesta AimHarder | Hasta borrar la cuenta |
 | Mensajes del contenedor | Avisos y errores técnicos, con el número de usuario y sin su correo | Lo que guarde Docker |
 
@@ -239,6 +240,20 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 - Si la misma respuesta se repite, solo se cuenta cuántas veces y cuándo fueron la primera y la última.
 - El horario que llega bien no se guarda. De los accesos solo queda el tipo de error y su código, nunca la contraseña ni la sesión.
 - No caduca. Se borra con la cuenta.
+
+## Averiguar qué ha pasado con una clase
+
+La tabla `steps` guarda en orden todo lo que pasa con las clases de cada usuario:
+
+| `source` | Qué es |
+|---|---|
+| `user` | El botón que ha pulsado, la clase y cómo estaba antes, el código de la respuesta y lo que se le ha dicho |
+| `aimharder` | Lo que se ha enviado y lo que ha contestado, y cómo aparecía la clase antes y después de cancelar |
+| `primer` | Las plazas que el vigilante da por perdidas y cómo aparecía la clase en ese momento |
+
+Se lee con la base abierta en modo lectura, por ejemplo: `SELECT happened_at, source, action, detail FROM steps WHERE username = ? ORDER BY id`. No lleva contraseñas ni códigos de sesión.
+
+Una página caducada o de otra sesión se rechaza antes de saber de quién es, así que solo queda en los mensajes del contenedor.
 
 ## Casos de uso
 

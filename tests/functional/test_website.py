@@ -314,6 +314,39 @@ def test_cancelling_a_place_that_is_already_lost(world):
     assert ana.failures() == ""
 
 
+def test_what_happens_with_a_class_can_be_found_out_later(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.faults[ANA, "cancel"] = [{"cancelState": 2, "limitMssg": "Fuera de plazo"}]
+    address = f"/reservas/{ana.request_id()}/cancelar"
+
+    # Invoke method
+    ana.get(address)
+    ana.post(address)
+    ana.post(address, accept_loss="1")
+
+    # Asserts
+    steps = world.steps()
+    done = [(source, action) for source, action, _ in steps]
+    late = [
+        ("user", "site.confirm_cancel"),
+        ("aimharder", "class before cancelling"),
+        ("aimharder", "cancel"),
+        ("user", "site.cancel_place"),
+    ]
+    accepted = [
+        ("aimharder", "class before cancelling"),
+        ("aimharder", "cancel"),
+        ("aimharder", "class after cancelling"),
+        ("user", "site.cancel_place"),
+    ]
+    assert done[-8:] == late + accepted
+    assert "Fuera de plazo" in steps[-6][2]
+    assert "Hemos cancelado tu clase" in steps[-1][2]
+    assert "buena" not in str(steps)
+
+
 def test_cancelling_a_place_changed_for_another_in_aimharder(world):
     # Data
     [ana] = world.open_with(ANA)

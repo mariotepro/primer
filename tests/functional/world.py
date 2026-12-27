@@ -97,6 +97,11 @@ class World:
         self.process.send_signal(signal.SIGKILL)
         self.process.wait()
 
+    def steps(self):
+        """Return who did what, in order, from what the app keeps to find out what went wrong."""
+        with closing(sqlite3.connect(self.folder / "primer.db")) as db:
+            return db.execute("SELECT source, action, detail FROM steps ORDER BY id").fetchall()
+
     def answers(self):
         """Return what the app has saved of AimHarder: user, action, answer and times."""
         with closing(sqlite3.connect(self.folder / "primer.db")) as db:

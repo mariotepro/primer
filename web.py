@@ -36,10 +36,23 @@ from itsdangerous import BadSignature
 from werkzeug.wrappers import Response
 
 from aimharder import TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
-from booker import OPENS_BEFORE, Booker, box_now, recorder
+from booker import OPENS_BEFORE, Booker, box_now, note, recorder
 from booker import sign_in as open_session
 from limits import WINDOW_MINUTES, Limiter
-from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, SESSION_LASTS, SESSION_UNUSED, WAITLISTED, Slot, Store
+from store import (
+    BOOKED,
+    FAILED,
+    FROM_AIMHARDER,
+    FROM_USER,
+    LOG_KEPT,
+    LOG_SHOWN,
+    PENDING,
+    SESSION_LASTS,
+    SESSION_UNUSED,
+    WAITLISTED,
+    Slot,
+    Store,
+)
 from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, has_place
 from weekly import missing_days, plan_fixed, typical_classes
 
@@ -110,6 +123,17 @@ FIXED_CLASSES = "site.fixed_classes"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
 ERROR_PAGE = "error.html"
+# The buttons of the classes. What the user does with them is kept, to find out later what went wrong.
+NOTED = {
+    "site.add_request",
+    "site.confirm_cancel",
+    "site.cancel_place",
+    "site.confirm_remove",
+    "site.remove_request",
+    "site.fix_class",
+    "site.unfix_class",
+}
+MAX_NOTED = 200
 PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
 USERS = "site.panel.users"
 
@@ -276,6 +300,28 @@ def require_user() -> Response | None:
             reason = BLOCKED
         # There may be several accounts open, so it has to say which one.
         flash(f"{username}: {reason}")
+    return answer
+
+
+@site.before_request
+def remember_class() -> None:
+    """Remember which class a button is about, as it may no longer be known after the button has done its work."""
+    if request.endpoint in NOTED and "request_id" in request.view_args:
+        asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+        g.asked = next((r for r in asked if r["id"] == request.view_args["request_id"]), None)
+
+
+@site.after_request
+def note_button(answer: Response) -> Response:
+    """Keep which button the user has pressed and what the app has told them."""
+    if request.endpoint in NOTED and "user" in g:
+        detail = {
+            "form": {k: v[:MAX_NOTED] for k, v in request.form.items() if k != "csrf_token"},
+            "request": g.get("asked"),
+            "code": answer.status_code,
+            "told": [text for _, text in session.get("_flashes", [])],
+        }
+        note(current_app.config["STORE"], g.user["username"], FROM_USER, request.endpoint, detail)
     return answer
 
 
@@ -783,6 +829,7 @@ def give_up(place: dict, accept_loss: bool) -> tuple[dict | None, bool | None, l
     day = place["starts_at"].date()
     classes = client.classes(day)
     item = next((c for c in classes if c["id"] == place["class_id"]), None)
+    note(current_app.config["STORE"], g.user["username"], FROM_AIMHARDER, "class before cancelling", item)
     booking_id = item and item.get("idres")
     if item is None or (booking_id is None and has_place(item)):
         # It is more likely a failed answer than a lost place.
@@ -820,6 +867,7 @@ def is_gone(client: AimHarder, place: dict) -> bool | None:
             LOGGER.debug(STACK_TRACE, exc_info=True)
             return None
         item = next((c for c in classes if c["id"] == place["class_id"]), None)
+        note(current_app.config["STORE"], g.user["username"], FROM_AIMHARDER, "class after cancelling", item)
         gone = None if item is None else not has_place(item)
         if gone:
             break
