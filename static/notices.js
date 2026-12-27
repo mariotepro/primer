@@ -19,7 +19,7 @@ async function send(address, fields = {}) {
 /** Return the key with which a subscription was made, written like that of the page. */
 function keyOf(subscription) {
   const bytes = new Uint8Array(subscription.options.applicationServerKey);
-  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return btoa(String.fromCodePoint(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
 /** Return the subscription of this browser, made now if there is none or it is for an old key. */

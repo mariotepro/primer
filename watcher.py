@@ -138,13 +138,12 @@ class Watcher:
         """Update the schedule and the places of everyone, the admin first, or only of some."""
         self.store.forget_planned(before=box_now())
         active = self.store.active_requests(since=box_now())
-        reached = [
-            self._check_user(user, [r for r in active if r.user_id == user["id"]])
-            for user in self.store.users()
-            if not user["blocked"] and (only is None or user["username"] in only)
-        ]
+        is_down = True
+        for user in (u for u in self.store.users() if not u["blocked"] and (only is None or u["username"] in only)):
+            if self._check_user(user, [r for r in active if r.user_id == user["id"]]):
+                is_down = False
         if only is None:
-            self._watch_outage(is_down=not any(reached))
+            self._watch_outage(is_down)
 
     def _watch_outage(self, is_down: bool) -> None:
         """Tell the admin, once, that AimHarder cannot be reached with any account for several turns."""
@@ -238,7 +237,6 @@ class Watcher:
             return
         LOGGER.info("Request %s: the place is lost", request.id)
         note(self.store, username, FROM_PRIMER, "place lost", {"starts_at": request.starts_at, "shown": item})
-        waiting = request.status == WAITLISTED
         if item is None:
             slot = (request.class_id, request.starts_at.date())
             moved = [c for (class_id, starts_at), c in found.items() if (class_id, starts_at.date()) == slot]
@@ -251,9 +249,15 @@ class Watcher:
             changed = item["cancelledId"] is not None
         if changed:
             self._fail(username, request, CHANGED)
-        elif not is_free(item):
-            self._fail(username, request, LOST_WAITING if waiting else LOST)
-        elif self.store.is_cancelled_here(request, since=box_now() - JUST_CANCELLED):
+        elif is_free(item):
+            self._drop(username, request)
+        else:
+            self._fail(username, request, LOST_WAITING if request.status == WAITLISTED else LOST)
+
+    def _drop(self, username: str, request: UserRequest) -> None:
+        """Take out of the list a place cancelled in AimHarder, and tell the user unless they cancelled it here."""
+        waiting = request.status == WAITLISTED
+        if self.store.is_cancelled_here(request, since=box_now() - JUST_CANCELLED):
             self.store.forget_place(request)
         elif self.store.drop_place(request, GONE_WAITING if waiting else GONE):
             title, text = GONE_WAITING_NOTICE if waiting else GONE_NOTICE

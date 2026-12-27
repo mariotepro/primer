@@ -123,6 +123,7 @@ SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
 FIXED_CLASSES = "site.fixed_classes"
 SIGN_IN = "site.sign_in"
+PROFILE = "site.profile"
 SIGN_IN_PAGE = "sign_in.html"
 ERROR_PAGE = "error.html"
 # The buttons of the classes. What the user does with them is kept, to find out later what went wrong.
@@ -569,7 +570,7 @@ def save_profile() -> Response:
     """Change the user's name in Prímer. AimHarder is not told."""
     current_app.config["STORE"].rename_user(g.user["id"], request.form["name"].strip()[:MAX_NAME_LENGTH])
     flash("Hemos guardado tu nombre.")
-    return redirect(url_for("site.profile"))
+    return redirect(url_for(PROFILE))
 
 
 @site.post("/perfil/sesiones")
@@ -578,7 +579,7 @@ def close_other_sessions() -> Response:
     username = g.user["username"]
     current_app.config["STORE"].close_other_sessions(username, session[TOKENS][username])
     flash("Hemos cerrado tus otras sesiones. Solo queda abierta esta.")
-    return redirect(url_for("site.profile"))
+    return redirect(url_for(PROFILE))
 
 
 @site.get("/recibir-avisos")
@@ -601,7 +602,7 @@ def save_device() -> tuple[str, int]:
     store.save_device(username, token, *device)
     if "first" in request.form:
         text = "Te avisaremos aquí de tus clases."
-        store.add_notice(username, box_now(), "Avisos activados", text, url_for("site.profile"), only=token)
+        store.add_notice(username, box_now(), "Avisos activados", text, url_for(PROFILE), only=token)
     return "", requests.codes.no_content
 
 
