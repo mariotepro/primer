@@ -1033,6 +1033,19 @@ def test_a_class_is_cancelled_even_if_it_cannot_be_noted(app, store, box):
     assert store.user_requests(1, since=NOW) == []
 
 
+def test_a_class_is_cancelled_even_if_it_cannot_be_remembered(app, store, box):
+    # Data
+    client = booked(app, store)
+    asked = store.user_requests(1, since=NOW)
+
+    # Invoke method
+    with patch.object(store, "user_requests", side_effect=[sqlite3.OperationalError, asked, []]):
+        client.post(CANCEL)
+
+    # Asserts
+    assert store.user_requests(1, since=NOW) == []
+
+
 def test_a_booking_number_is_enough_to_cancel(app, store, box):
     # Data
     client = booked(app, store)

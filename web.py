@@ -307,7 +307,13 @@ def require_user() -> Response | None:
 def remember_class() -> None:
     """Remember which class a button is about, as it may no longer be known after the button has done its work."""
     if request.endpoint in NOTED and "request_id" in request.view_args:
-        asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+        try:
+            asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+        except sqlite3.Error as error:
+            # The button matters more than its record.
+            LOGGER.warning("Could not remember a class: %s", error)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+            return
         g.asked = next((r for r in asked if r["id"] == request.view_args["request_id"]), None)
 
 

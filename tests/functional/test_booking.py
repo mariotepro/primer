@@ -13,7 +13,6 @@ from fake_aimharder import (
     NOT_JSON,
     REJECTED,
     TOO_EARLY,
-    WAITLISTED,
     WOD,
 )
 from world import ADMIN, ANA, LUIS, OPENS, PASSWORD, STARTS, wait_until
@@ -27,7 +26,8 @@ PENALTY = {"bookState": -12, "errorMssg": "Penalización en curso"}
 # What AimHarder can answer, and how the class ends if it is always the same.
 ANSWERS = {
     "booked": (None, "booked", ""),
-    "waiting list": ({"bookState": WAITLISTED}, "waitlisted", ""),
+    # The box puts them there because the class is full. With only the answer, the watcher would see no place.
+    "waiting list": (None, "waitlisted", ""),
     "full": ({"bookState": -1}, "failed", "La clase está llena y su lista de espera también. Elige otra clase"),
     "plan": ({"bookState": -2}, "failed", "Tu tarifa no incluye esta clase"),
     "payment": ({"bookState": -5}, "failed", "Tienes un pago pendiente"),
@@ -58,7 +58,9 @@ def test_every_answer_after_every_fault(world, before, answer):
     # Data
     data, status, detail = ANSWERS[answer]
     faults = [] if before == "nothing" else [PASSING_FAULTS[before]]
-    if before == "cut after":
+    if answer == "waiting list":
+        world.box.capacity = 0
+    elif before == "cut after":
         # The place already exists, so the next answer is never asked for.
         status, detail = "booked", ""
     world.box.faults[ANA, "book"] = faults + ([data] if data else [])
