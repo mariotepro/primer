@@ -452,9 +452,12 @@ class Store:
             )
 
     def forget_place(self, request: UserRequest) -> None:
-        """Delete an imported place, unless the user has asked for the class here since it was read."""
+        """Delete a place that the user no longer has, unless they have asked for the class here since it was read."""
         with self._transaction() as db:
-            db.execute("DELETE FROM requests WHERE id = ? AND user_id = ? AND imported", (request.id, request.user_id))
+            db.execute(
+                "DELETE FROM requests WHERE id = ? AND user_id = ? AND status = ?",
+                (request.id, request.user_id, request.status),
+            )
 
     def user_requests(self, user_id: int, since: datetime) -> list[dict]:
         """Return the user's requests for classes starting from a given moment."""

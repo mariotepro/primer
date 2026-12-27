@@ -202,6 +202,26 @@ def test_cancelling_one_place_does_not_book_it_again(world):
     assert world.box.places[WOD, "20270107"] == {}
 
 
+def test_a_place_left_in_aimharder_is_not_booked_again(world):
+    # Data
+    ana = world.user()
+    fix(ana)
+    world.go_to(OPENS)
+    wait_until(lambda: starts(ana)[0][1] == "booked", "it is booked")
+
+    # Invoke method
+    world.box.places[WOD, "20270107"].clear()
+    ana.sign_in(ANA)
+    wait_until(lambda: starts(ana)[0][0] != "07/01", "it is dropped")
+    reads = world.box.count(ANA, "classes")
+    ana.sign_in(ANA)
+    wait_until(lambda: world.box.count(ANA, "classes") >= reads + 16, "the places are read again")
+
+    # Asserts
+    assert starts(ana)[0] == ("14/01", "pending")
+    assert world.box.count(ANA, "book") == 1
+
+
 def test_each_user_has_their_own(world):
     # Data
     ana, luis = world.user(), world.user(LUIS)

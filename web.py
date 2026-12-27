@@ -58,7 +58,7 @@ from weekly import missing_days, plan_fixed, typical_classes
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.0.1"
+VERSION = "2.0.2"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40

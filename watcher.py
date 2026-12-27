@@ -51,6 +51,11 @@ def has_place(item: dict) -> bool:
     return item["cancelledId"] is None and (has_booking or item["bookState"] in RESULTS)
 
 
+def is_free(item: dict | None) -> bool:
+    """Tell whether AimHarder shows a class without any trace of a booking of the user."""
+    return item is not None and item["bookState"] is None and item.get("idres") is None
+
+
 class Watcher:
     """Reads AimHarder from time to time, so that the website only has to read the database."""
 
@@ -171,7 +176,7 @@ class Watcher:
         LOGGER.info("Request %s: the place is lost", request.id)
         note(self.store, username, FROM_PRIMER, "place lost", {"starts_at": request.starts_at, "shown": item})
         cancelled = item is not None and item["cancelledId"] is not None
-        if request.imported and not cancelled:
+        if not cancelled and (request.imported or is_free(item)):
             # The user left the class in AimHarder, or it is now recorded at another time.
             self.store.forget_place(request)
             return

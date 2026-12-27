@@ -85,20 +85,22 @@ stateDiagram-v2
     P --> E: la clase está llena
     P --> N: AimHarder la rechaza, se anula o cambia de hora
     E --> R: se libera un sitio
-    R --> N: se pierde la plaza
-    E --> N: se pierde el sitio en la espera
+    R --> N: el box anula o mueve la clase, o no está claro
+    E --> N: el box anula o mueve la clase, o no está claro
     N --> P: Reintentar
     P --> [*]: Quitar
     N --> [*]: Quitar
-    R --> [*]: Cancelar
-    E --> [*]: Cancelar
+    R --> [*]: Cancelar, aquí o en AimHarder
+    E --> [*]: Cancelar, aquí o en AimHarder
 ```
 
 Al cancelar, Prímer vuelve a leer la clase en AimHarder, hasta 3 veces, y solo la da por cancelada si la plaza ya no está. Vale también si se pierde la respuesta a la cancelación. Si la plaza sigue ahí o no se puede leer, la clase se queda en la lista y se avisa.
 
 Si al cancelar AimHarder ya no tiene la plaza, la petición se borra en lugar de quedar como «No reservada». Si AimHarder da un estado desconocido pero hay número de reserva, la plaza se conserva y se puede cancelar.
 
-Si una plaza que se consiguió fuera de Prímer desaparece de AimHarder, se quita de la lista sin avisar, porque lo normal es que la haya dejado el propio usuario.
+Si alguien deja una clase en AimHarder, se quita también de Prímer sin avisar, la haya reservado Prímer o no. Se sabe porque AimHarder enseña la clase sin ninguna reserva suya. Prímer lo ve en la siguiente lectura y no vuelve a pedir esa fecha, aunque la clase sea fija.
+
+Solo queda como «No reservada», con aviso, si el box anula la clase o la cambia de hora, si la clase deja de salir en el horario o si el estado de la reserva no está claro.
 
 ## Qué hace el vigilante
 
@@ -111,7 +113,9 @@ flowchart TD
     E --> F["Guarda el horario de ese usuario"]
     F --> G["Apunta las plazas nuevas de ese usuario"]
     G --> H{"¿Falta alguna que tenía?"}
-    H -->|Sí| I["Pasa a no reservada y se le avisa"]
+    H -->|"Sí, la ha dejado"| M["Se quita de su lista"]
+    M --> K
+    H -->|"Sí, por otro motivo"| I["Pasa a no reservada y se le avisa"]
     H -->|No| K["Le avisa de sus clases programadas<br>que se han anulado o han cambiado de hora"]
     I --> K
     K --> L["Programa los días nuevos<br>de sus clases fijas"]

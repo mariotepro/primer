@@ -307,8 +307,9 @@ def test_blocked_users_are_not_signed_in(store, aimharder):
     [
         ("booked", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("waitlisted", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
-        ("booked", box_class(WOD_ID, "19", WOD), ("failed", LOST)),
-        ("waitlisted", box_class(WOD_ID, "19", WOD), ("failed", LOST_WAITING)),
+        # There is no place, but there is still a booking number, so it is not dropped without telling.
+        ("booked", {**box_class(WOD_ID, "19", WOD), "idres": 77}, ("failed", LOST)),
+        ("waitlisted", {**box_class(WOD_ID, "19", WOD), "idres": 77}, ("failed", LOST_WAITING)),
         ("booked", box_class(WOD_ID, "19", WOD, cancelled_id=5, book_state=1), ("failed", CHANGED)),
         ("booked", box_class(99, "19", "CORE"), ("failed", LOST)),
         ("booked", box_class(WOD_ID, "20", WOD), ("failed", CHANGED)),
@@ -328,6 +329,22 @@ def test_bookings_follow_aimharder(store, aimharder, before, item, after):
     assert result(store, user_id) == after
 
 
+@pytest.mark.parametrize("status", ["booked", "waitlisted"])
+def test_a_class_left_in_aimharder_is_dropped_here(store, aimharder, status):
+    # Data
+    user_id = ask(store, status=status)
+
+    # Mock methods
+    aimharder.return_value.classes.side_effect = only_on_day(box_class(WOD_ID, "19", WOD))
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    assert store.user_requests(user_id, since=NOW) == []
+    assert store.unseen_failures(user_id) == []
+
+
 def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     # Data
     user_id = ask(store, status="booked")
@@ -344,8 +361,9 @@ def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     Watcher(store).refresh()
 
     # Asserts
-    statuses = [r["status"] for r in store.user_requests(user_id, since=NOW)]
-    assert statuses == ["booked", "failed"]
+    # The class of the other day has been left in AimHarder.
+    left = [(r["starts_at"], r["status"]) for r in store.user_requests(user_id, since=NOW)]
+    assert left == [(STARTS, "booked")]
 
 
 def test_an_empty_answer_does_not_drop_the_booking(store, aimharder):
@@ -390,7 +408,7 @@ def test_a_lost_place_is_told_to_the_user(store, aimharder):
     user_id = ask(store, status="booked")
 
     # Mock methods
-    aimharder.return_value.classes.side_effect = only_on_day(box_class(WOD_ID, "19", WOD))
+    aimharder.return_value.classes.side_effect = only_on_day(box_class(99, "19", "CORE"))
 
     # Invoke method
     Watcher(store).refresh()

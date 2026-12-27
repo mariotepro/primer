@@ -404,7 +404,7 @@ def test_a_place_that_changes_in_aimharder_is_told_once(world, change):
     [ana] = world.open_with(ANA)
     ana.wait_for("booked")
     if change == "lost":
-        world.box.places[PLACE].clear()
+        world.box.hidden[ANA].add(WOD)
     else:
         world.box.changes[PLACE] = {"cancelledId": 5} if change == "cancelled" else {"timeid": "0830_60"}
 
@@ -417,6 +417,23 @@ def test_a_place_that_changes_in_aimharder_is_told_once(world, change):
     # Asserts
     assert ("Has perdido tu plaza en esta clase" if change == "lost" else "El box ha anulado la clase") in told
     assert ana.failures() == ""
+
+
+@pytest.mark.parametrize("capacity", [0, 1], ids=["waiting list", "booked"])
+def test_a_class_booked_here_and_left_in_aimharder_is_dropped(world, capacity):
+    # Data
+    world.box.capacity = capacity
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked" if capacity else "waitlisted")
+
+    # Invoke method
+    world.box.places[PLACE].clear()
+    ana.sign_in(ANA)
+
+    # Asserts
+    ana.wait_for()
+    assert ana.failures() == ""
+    assert world.box.count(ANA, "book") == 1
 
 
 def test_a_place_got_outside_appears_and_disappears(world):
