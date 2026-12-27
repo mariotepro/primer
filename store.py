@@ -33,6 +33,11 @@ MAX_STEPS = 20_000
 # A session ends when it has not been used for a while, and in any case after a year.
 SESSION_UNUSED = timedelta(days=90)
 SESSION_LASTS = timedelta(days=365)
+# Those of the sessions opened last. Each notice is sent once to each device, so there has to be a limit.
+MAX_DEVICES = 10
+# A notice that could not be sent is tried again for this long. Later it would be old news.
+NOTICE_LASTS = timedelta(hours=12)
+MAX_NOTICES_AT_ONCE = 50
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -111,6 +116,48 @@ CREATE TABLE IF NOT EXISTS planned (
     starts_at TEXT NOT NULL,
     PRIMARY KEY (user_id, class_name, starts_at)
 );
+-- Days without a fixed class that the user has been told about.
+CREATE TABLE IF NOT EXISTS told_missing (
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    class_name TEXT NOT NULL,
+    starts_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, class_name, starts_at)
+);
+-- Classes that the user has cancelled here, and when.
+CREATE TABLE IF NOT EXISTS cancelled (
+    user_id INTEGER NOT NULL REFERENCES users (id),
+    class_id INTEGER NOT NULL,
+    starts_at TEXT NOT NULL,
+    cancelled_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, class_id, starts_at)
+);
+CREATE TABLE IF NOT EXISTS secrets (
+    name TEXT PRIMARY KEY,
+    value BLOB NOT NULL
+);
+-- Where to send the notices of a session. However the session ends, they stop.
+CREATE TABLE IF NOT EXISTS devices (
+    token_hash TEXT PRIMARY KEY,
+    endpoint TEXT NOT NULL,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS session_ends AFTER DELETE ON sessions BEGIN
+    DELETE FROM devices WHERE token_hash = OLD.token_hash;
+END;
+-- Notices that have not been sent yet, one for each device.
+CREATE TABLE IF NOT EXISTS notices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    token_hash TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    page TEXT NOT NULL,
+    next_try TEXT NOT NULL,
+    give_up_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS device_ends AFTER DELETE ON devices BEGIN
+    DELETE FROM notices WHERE token_hash = OLD.token_hash;
+END;
 """
 
 # Columns added after the first version, for the databases that already exist.
@@ -126,6 +173,8 @@ NEW_COLUMNS = {
     ("requests", "unseen"): "ALTER TABLE requests ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0",
     # The class is out of the user's list, and only stays here until they know why.
     ("requests", "dropped"): "ALTER TABLE requests ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0",
+    # When the user pressed the button of the class. It is empty for the fixed ones.
+    ("requests", "asked_at"): "ALTER TABLE requests ADD COLUMN asked_at TEXT",
 }
 
 
@@ -153,6 +202,23 @@ class Request:
     class_id: int
     class_name: str
     starts_at: datetime
+    asked_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Notice:
+    """Notice to send to a device, with what is needed to send it. The name is only there if others share the device."""
+
+    id: int
+    username: str
+    name: str
+    title: str
+    body: str
+    page: str
+    token_hash: str
+    endpoint: str
+    p256dh: str
+    auth: str
 
 
 @dataclass(frozen=True)
@@ -165,6 +231,7 @@ class UserRequest:
     id: int
     user_id: int
     class_id: int
+    class_name: str
     starts_at: datetime
     status: str
     imported: bool
@@ -225,6 +292,25 @@ class Store:
                 # None of the keys is theirs: they will be asked for their password.
                 continue
             db.execute("UPDATE users SET password = ? WHERE id = ?", (renewed, user["id"]))
+        for secret in db.execute("SELECT name, value FROM secrets").fetchall():
+            try:
+                renewed = self.fernet.rotate(secret["value"])
+            except InvalidToken:
+                # Whoever needs it creates another one.
+                db.execute("DELETE FROM secrets WHERE name = ?", (secret["name"],))
+                continue
+            db.execute("UPDATE secrets SET value = ? WHERE name = ?", (renewed, secret["name"]))
+
+    def notice_key(self, new: bytes) -> bytes:
+        """Return the key that signs the notices. If there is none, the new one is saved."""
+        with self._transaction() as db:
+            known = db.execute("SELECT value FROM secrets WHERE name = 'notices'").fetchone()
+            if known:
+                return self.fernet.decrypt(known["value"])
+            # The devices only accept notices signed with the key that they were given.
+            db.execute("DELETE FROM devices")
+            db.execute("INSERT INTO secrets VALUES ('notices', ?)", (self.fernet.encrypt(new),))
+        return new
 
     @contextmanager
     def _transaction(self) -> Iterator[sqlite3.Connection]:
@@ -312,6 +398,90 @@ class Store:
             db.execute("DELETE FROM sessions WHERE username = ? AND token_hash != ?", (username, token_hash(token)))
             db.execute("UPDATE users SET old_cookies_until = NULL WHERE username = ?", (username,))
 
+    def save_device(self, username: str, token: str, endpoint: str, p256dh: str, auth: str) -> None:
+        """Send the notices of a session to a device, which has only one session of each user."""
+        with self._transaction() as db:
+            db.execute(
+                "DELETE FROM devices WHERE endpoint = ? AND token_hash != ? "
+                "AND token_hash IN (SELECT token_hash FROM sessions WHERE username = ?)",
+                (endpoint, token_hash(token), username),
+            )
+            # The session may have just been closed.
+            db.execute(
+                "INSERT INTO devices SELECT token_hash, ?, ?, ? FROM sessions WHERE token_hash = ? "
+                "ON CONFLICT DO UPDATE SET endpoint = excluded.endpoint, p256dh = excluded.p256dh, "
+                "auth = excluded.auth",
+                (endpoint, p256dh, auth, token_hash(token)),
+            )
+
+    def device(self, token: str) -> str:
+        """Return where the notices of a session are sent, or nothing if they are off."""
+        with self._transaction() as db:
+            row = db.execute("SELECT endpoint FROM devices WHERE token_hash = ?", (token_hash(token),)).fetchone()
+        return row["endpoint"] if row else ""
+
+    def remove_device(self, hashed_token: str) -> None:
+        """Stop sending the notices of a session."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM devices WHERE token_hash = ?", (hashed_token,))
+
+    def add_notice(self, username: str, now: datetime, title: str, body: str, page: str, only: str = "") -> None:
+        """Leave a notice ready for every device of a user, or only for that of a session."""
+        with self._transaction() as db:
+            db.execute(
+                "INSERT INTO notices (token_hash, title, body, page, next_try, give_up_at) "
+                "SELECT d.token_hash, ?, ?, ?, ?, ? FROM devices d JOIN sessions s ON s.token_hash = d.token_hash "
+                "WHERE s.username = ? AND s.last_seen > ? AND s.created_at > ? AND ? IN ('', d.token_hash) "
+                "ORDER BY s.created_at DESC LIMIT ?",
+                (
+                    title,
+                    body,
+                    page,
+                    now.isoformat(),
+                    (now + NOTICE_LASTS).isoformat(),
+                    username,
+                    (now - SESSION_UNUSED).isoformat(),
+                    (now - SESSION_LASTS).isoformat(),
+                    only and token_hash(only),
+                    MAX_DEVICES,
+                ),
+            )
+
+    def due_notices(self, now: datetime, next_try: datetime) -> list[Notice]:
+        """Return the notices to send now. Those that are not removed meanwhile will be due again at the next try."""
+        with self._transaction() as db:
+            due = [
+                row["id"]
+                for row in db.execute(
+                    "SELECT id FROM notices WHERE next_try <= ? ORDER BY next_try, id LIMIT ?",
+                    (now.isoformat(), MAX_NOTICES_AT_ONCE),
+                )
+            ]
+            if not due:
+                return []
+            db.executemany(
+                "DELETE FROM notices WHERE id = ? AND give_up_at <= ?", [(id_, now.isoformat()) for id_ in due]
+            )
+            db.executemany("UPDATE notices SET next_try = ? WHERE id = ?", [(next_try.isoformat(), id_) for id_ in due])
+            rows = [
+                db.execute(
+                    "SELECT n.id, u.username, CASE WHEN (SELECT COUNT(*) FROM devices WHERE endpoint = d.endpoint) > 1 "
+                    "THEN COALESCE(NULLIF(u.name, ''), u.username) ELSE '' END, "
+                    "n.title, n.body, n.page, d.token_hash, d.endpoint, d.p256dh, d.auth "
+                    "FROM notices n JOIN devices d ON d.token_hash = n.token_hash "
+                    "JOIN sessions s ON s.token_hash = d.token_hash JOIN users u ON u.username = s.username "
+                    "WHERE n.id = ?",
+                    (id_,),
+                ).fetchone()
+                for id_ in due
+            ]
+        return [Notice(*row) for row in rows if row]
+
+    def remove_notice(self, notice_id: int) -> None:
+        """Forget a notice that does not have to be sent again."""
+        with self._transaction() as db:
+            db.execute("DELETE FROM notices WHERE id = ?", (notice_id,))
+
     def user(self, username: str) -> sqlite3.Row | None:
         """Return a user, or None if they do not exist. Ids are not used here: SQLite reuses those of deleted users."""
         with self._transaction() as db:
@@ -362,6 +532,8 @@ class Store:
                 db.execute("DELETE FROM requests WHERE user_id = ?", (user_id,))
                 db.execute("DELETE FROM fixed_classes WHERE user_id = ?", (user_id,))
                 db.execute("DELETE FROM planned WHERE user_id = ?", (user_id,))
+                db.execute("DELETE FROM told_missing WHERE user_id = ?", (user_id,))
+                db.execute("DELETE FROM cancelled WHERE user_id = ?", (user_id,))
 
     def save_schedule(self, username: str, classes_by_day: dict[date, list[dict]], updated_at: datetime) -> None:
         """Replace the schedule of a user. Each one has their own, as their fee decides which classes they see."""
@@ -382,14 +554,20 @@ class Store:
         classes = days.get(day.isoformat())
         return None if classes is None else (classes, updated_at)
 
-    def add_request(self, user_id: int, class_id: int, class_name: str, starts_at: datetime) -> None:
+    def add_request(
+        self, user_id: int, class_id: int, class_name: str, starts_at: datetime, asked_at: datetime | None = None
+    ) -> None:
         """Ask for a class. Asking again reopens the request, as it may have failed or been cancelled in AimHarder."""
         with self._transaction() as db:
             db.execute(
-                "INSERT INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?) "
+                "INSERT INTO requests (user_id, class_id, class_name, starts_at, asked_at) VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0, unseen = 0, "
-                "dropped = 0",
-                (user_id, class_id, class_name, starts_at.isoformat()),
+                "dropped = 0, asked_at = excluded.asked_at",
+                (user_id, class_id, class_name, starts_at.isoformat(), asked_at and asked_at.isoformat()),
+            )
+            db.execute(
+                "DELETE FROM cancelled WHERE user_id = ? AND class_id = ? AND starts_at = ?",
+                (user_id, class_id, starts_at.isoformat()),
             )
 
     def fixed_classes(self, user_id: int) -> list[Slot]:
@@ -438,13 +616,36 @@ class Store:
                 )
 
     def forget_planned(self, before: datetime) -> None:
-        """Delete the days that are over from the planned ones."""
+        """Delete the days that are over from what is remembered about them."""
         with self._transaction() as db:
             db.execute("DELETE FROM planned WHERE starts_at < ?", (before.isoformat(),))
+            db.execute("DELETE FROM told_missing WHERE starts_at < ?", (before.isoformat(),))
+            db.execute("DELETE FROM cancelled WHERE starts_at < ?", (before.isoformat(),))
 
-    def record_place(self, username: str, class_id: int, class_name: str, starts_at: datetime, status: str) -> None:
-        """Record a place that the user has in AimHarder, whoever asked for it."""
+    def tell_missing(self, user_id: int, class_name: str, starts_at: datetime) -> bool:
+        """Tell whether the user has to know that there is no fixed class on a day, which happens only once.
+
+        If it was planned, the class existed and they already know what happened to it.
+        """
+        values = (user_id, class_name, starts_at.isoformat())
         with self._transaction() as db:
+            told = db.execute(
+                "INSERT INTO told_missing SELECT ?, ?, ? WHERE NOT EXISTS "
+                "(SELECT 1 FROM planned WHERE user_id = ? AND class_name = ? AND starts_at = ?) ON CONFLICT DO NOTHING",
+                (*values, *values),
+            )
+        return told.rowcount == 1
+
+    def record_place(
+        self, username: str, class_id: int, class_name: str, starts_at: datetime, status: str
+    ) -> str | None:
+        """Record a place that the user has in AimHarder, whoever asked for it, and return its status until now."""
+        with self._transaction() as db:
+            known = db.execute(
+                "SELECT status FROM requests WHERE class_id = ? AND starts_at = ? "
+                "AND user_id = (SELECT id FROM users WHERE username = ?)",
+                (class_id, starts_at.isoformat(), username),
+            ).fetchone()
             # The username is checked because the user may have been deleted meanwhile, and their id reused.
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at, status, imported) "
@@ -454,6 +655,7 @@ class Store:
                 "WHERE status != excluded.status",
                 (class_id, class_name, starts_at.isoformat(), status, username),
             )
+        return known and known["status"]
 
     def forget_place(self, request: UserRequest) -> None:
         """Delete a place that the user no longer has, unless they have asked for the class here since it was read."""
@@ -463,14 +665,35 @@ class Store:
                 (request.id, request.user_id, request.status),
             )
 
-    def drop_place(self, request: UserRequest, detail: str) -> None:
-        """Take a lost place out of the user's list, and tell them, unless its status has changed since it was read."""
+    def record_cancel(self, user_id: int, class_id: int, starts_at: datetime, now: datetime) -> None:
+        """Remember that the user is cancelling a class here, so that losing the place is no news for them."""
         with self._transaction() as db:
             db.execute(
+                "INSERT OR REPLACE INTO cancelled VALUES (?, ?, ?, ?)",
+                (user_id, class_id, starts_at.isoformat(), now.isoformat()),
+            )
+
+    def is_cancelled_here(self, request: UserRequest, since: datetime) -> bool:
+        """Tell whether the user has cancelled a class here after a given moment."""
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT 1 FROM cancelled WHERE user_id = ? AND class_id = ? AND starts_at = ? AND cancelled_at > ?",
+                (request.user_id, request.class_id, request.starts_at.isoformat(), since.isoformat()),
+            ).fetchone()
+        return row is not None
+
+    def drop_place(self, request: UserRequest, detail: str) -> bool:
+        """Take a lost place out of the user's list, to tell them why.
+
+        Return False if its status has changed since it was read.
+        """
+        with self._transaction() as db:
+            dropped = db.execute(
                 "UPDATE requests SET status = ?, detail = ?, unseen = 1, dropped = 1 "
                 "WHERE id = ? AND user_id = ? AND status = ?",
                 (FAILED, detail, request.id, request.user_id, request.status),
             )
+        return dropped.rowcount == 1
 
     def user_requests(self, user_id: int, since: datetime) -> list[dict]:
         """Return the user's requests for classes starting from a given moment."""
@@ -519,7 +742,7 @@ class Store:
         """
         with self._transaction() as db:
             rows = db.execute(
-                "SELECT r.id, u.username, u.password, r.class_id, r.class_name, r.starts_at "
+                "SELECT r.id, u.username, u.password, r.class_id, r.class_name, r.starts_at, r.asked_at "
                 "FROM requests r JOIN users u ON u.id = r.user_id "
                 "WHERE r.status = ? AND r.starts_at <= ? AND NOT u.blocked "
                 "AND (r.retry_at IS NULL OR r.retry_at <= ?) "
@@ -527,41 +750,46 @@ class Store:
                 (PENDING, until.isoformat(), now.isoformat(), self.admin),
             ).fetchall()
         return [
-            Request(id_, username, password, class_id, class_name, datetime.fromisoformat(starts_at))
-            for id_, username, password, class_id, class_name, starts_at in rows
+            Request(
+                *values, datetime.fromisoformat(starts_at), datetime.fromisoformat(asked_at) if asked_at else None
+            )
+            for *values, starts_at, asked_at in rows
         ]
 
     def active_requests(self, since: datetime) -> list[UserRequest]:
         """Return the requests that have not failed, for classes starting from a given moment."""
         with self._transaction() as db:
             rows = db.execute(
-                "SELECT id, user_id, class_id, starts_at, status, imported FROM requests "
+                "SELECT id, user_id, class_id, class_name, starts_at, status, imported FROM requests "
                 "WHERE status != ? AND starts_at >= ?",
                 (FAILED, since.isoformat()),
             ).fetchall()
         return [
-            UserRequest(id_, user_id, class_id, datetime.fromisoformat(starts_at), status, bool(imported))
-            for id_, user_id, class_id, starts_at, status, imported in rows
+            UserRequest(*values, datetime.fromisoformat(starts_at), status, bool(imported))
+            for *values, starts_at, status, imported in rows
         ]
 
-    def change_status(self, request: UserRequest, status: str, detail: str) -> None:
-        """Update a request, unless its status has changed since it was read."""
+    def change_status(self, request: UserRequest, status: str, detail: str) -> bool:
+        """Update a request, or return False if its status has changed since it was read."""
         with self._transaction() as db:
-            db.execute(
+            changed = db.execute(
                 "UPDATE requests SET status = ?, detail = ?, unseen = ? WHERE id = ? AND status = ?",
                 (status, detail, status == FAILED, request.id, request.status),
             )
+        return changed.rowcount == 1
 
-    def penalize(self, request: Request, detected_at: datetime, detail: str) -> bool:
-        """Leave a request for when the user's penalty ends. Return False if the class starts before.
-
-        The penalty counts from the first time it was detected, whatever the class.
-        """
+    def start_penalty(self, username: str, detected_at: datetime) -> bool:
+        """Record that a user has a penalty, or return False if it was known: it counts from the first detection."""
         with self._transaction() as db:
-            db.execute(
+            started = db.execute(
                 "UPDATE users SET penalty_ends = ? WHERE username = ? AND (penalty_ends IS NULL OR penalty_ends <= ?)",
-                ((detected_at + PENALTY_LASTS).isoformat(), request.username, detected_at.isoformat()),
+                ((detected_at + PENALTY_LASTS).isoformat(), username, detected_at.isoformat()),
             )
+        return started.rowcount == 1
+
+    def postpone(self, request: Request, detail: str) -> bool:
+        """Leave a request for when the user's penalty ends. Return False if the class starts before."""
+        with self._transaction() as db:
             postponed = db.execute(
                 "UPDATE requests SET detail = ?, retry_at = u.penalty_ends, unseen = 1 FROM users u "
                 "WHERE requests.id = ? AND requests.class_id = ? AND requests.starts_at = ? AND u.username = ? "
@@ -579,13 +807,13 @@ class Store:
                 (username,),
             )
 
-    def finish(self, request: Request, status: str, detail: str) -> None:
-        """Record the result of a request, unless it was removed meanwhile.
+    def finish(self, request: Request, status: str, detail: str) -> bool:
+        """Record the result of a request, or return False if it was removed meanwhile.
 
         The id is not enough: SQLite reuses those of deleted requests, so it could now belong to another class.
         """
         with self._transaction() as db:
-            db.execute(
+            finished = db.execute(
                 "UPDATE requests SET status = ?, detail = ?, unseen = ? "
                 "WHERE id = ? AND class_id = ? AND starts_at = ? "
                 "AND user_id = (SELECT id FROM users WHERE username = ?)",
@@ -599,6 +827,7 @@ class Store:
                     request.username,
                 ),
             )
+        return finished.rowcount == 1
 
     def log_booking(self, happened_at: datetime, request: Request, status: str, detail: str) -> None:
         """Record an attempt to book a class. It is still pending if it will be repeated."""

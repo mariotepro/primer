@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 from cryptography.fernet import Fernet
 
-from conftest import ADMIN, box_class, set_status
+from conftest import ADMIN, box_class, penalize, set_status
 from store import BOOKED, DOWNLOADED, FAILED, LOG_KEPT, LOG_SHOWN, PENALTY_LASTS, PENDING, SESSION_UNUSED, Store
 
 STARTS = datetime(2027, 1, 7, 7, 30)
@@ -131,7 +131,7 @@ def test_a_penalty_does_not_postpone_the_request_that_gets_the_id_of_a_removed_o
     store.add_request(user_id, CLASS_ID + 1, CLASS_NAME, STARTS)
 
     # Invoke method
-    postponed = store.penalize(request, STARTS - 2 * PENALTY_LASTS, "Penalización en curso")
+    postponed = penalize(store, request, STARTS - 2 * PENALTY_LASTS, "Penalización en curso")
 
     # Asserts
     assert not postponed
@@ -376,9 +376,9 @@ def test_a_penalty_counts_from_the_first_time_and_only_delays_classes_after_it(s
 
     # Invoke method
     postponed = [
-        store.penalize(first, detected, "penalización"),
-        store.penalize(second, detected + timedelta(hours=5), "penalización"),
-        store.penalize(too_soon, detected, "penalización"),
+        penalize(store, first, detected, "penalización"),
+        penalize(store, second, detected + timedelta(hours=5), "penalización"),
+        penalize(store, too_soon, detected, "penalización"),
     ]
 
     # Asserts
@@ -396,8 +396,8 @@ def test_a_new_penalty_starts_when_the_old_one_is_over(store):
     detected = STARTS - 2 * PENALTY_LASTS - timedelta(hours=1)
 
     # Invoke method
-    store.penalize(request, detected, "")
-    store.penalize(request, detected + PENALTY_LASTS, "")
+    penalize(store, request, detected, "")
+    penalize(store, request, detected + PENALTY_LASTS, "")
 
     # Asserts
     [saved] = store.user_requests(1, since=STARTS)
@@ -415,7 +415,7 @@ def test_requests_stop_waiting_when_the_penalty_ends_or_the_user_asks_again(stor
     ):
         store.add_request(user_id, CLASS_ID, CLASS_NAME, STARTS)
         [request] = store.pending(until=STARTS, now=detected)
-        store.penalize(request, detected, "")
+        penalize(store, request, detected, "")
         waiting = store.pending(until=STARTS, now=detected)
 
         # Invoke method

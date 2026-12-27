@@ -39,6 +39,12 @@ def set_status(store, request_id, status, detail=""):
         db.execute("UPDATE requests SET status = ?, detail = ? WHERE id = ?", (status, detail, request_id))
 
 
+def penalize(store, request, detected_at, detail):
+    """Do what the booker does when AimHarder answers that there is a penalty."""
+    store.start_penalty(request.username, detected_at)
+    return store.postpone(request, detail)
+
+
 @pytest.fixture
 def world(tmp_path):
     """The whole app just started, a Monday at 7:00, against the simulated AimHarder."""
@@ -49,4 +55,5 @@ def world(tmp_path):
     finally:
         new_world.stop()
         new_world.box.close()
+        new_world.push.close()
         new_world.socket.close()

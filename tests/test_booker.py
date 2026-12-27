@@ -12,7 +12,7 @@ import requests
 import booker
 from aimharder import BOOKED, FULL, TOO_EARLY, WAITLISTED, LoginError, SessionExpired
 from booker import MAX_REJECTIONS, SIGN_IN_REJECTED, PENALIZED, REJECTION_WAIT, Booker
-from conftest import ADMIN
+from conftest import ADMIN, penalize
 from store import PENALTY_LASTS
 
 STARTS = datetime(2027, 1, 7, 7, 30)
@@ -473,7 +473,7 @@ def test_a_place_in_the_waiting_list_does_not_end_the_penalty(store, box):
     # Data
     ask(store, "ana")
     [request] = store.pending(until=STARTS, now=OPENS)
-    store.penalize(request, OPENS, "Penalización en curso")
+    penalize(store, request, OPENS, "Penalización en curso")
     box.time, box.places = OPENS + PENALTY_LASTS, 0
 
     # Invoke method

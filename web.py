@@ -36,9 +36,10 @@ from itsdangerous import BadSignature
 from werkzeug.wrappers import Response
 
 from aimharder import TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
-from booker import OPENS_BEFORE, Booker, box_now, note, recorder
+from booker import OPENS_BEFORE, WEEKDAYS, Booker, box_now, note, notify, recorder
 from booker import sign_in as open_session
 from limits import WINDOW_MINUTES, Limiter
+from push import Sender, is_device, public_key, signer
 from store import (
     BOOKED,
     FAILED,
@@ -52,13 +53,13 @@ from store import (
     WAITLISTED,
     Slot,
     Store,
+    token_hash,
 )
 from watcher import CHANGED, DAYS_AHEAD, GONE, GONE_WAITING, LOST, LOST_WAITING, Watcher, has_place
 from weekly import missing_days, plan_fixed, typical_classes
 
-WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.0.2"
+VERSION = "2.1"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -72,6 +73,7 @@ MAX_SIGN_INS = 10
 MAX_SIGN_INS_BY_ADDRESS = 30
 MAX_ASKS = 100
 MAX_CANCELS = 30
+MAX_ACTIVATIONS = 30
 # After cancelling, the place is looked for in AimHarder, which may take a moment to remove it.
 CONFIRM_ATTEMPTS = 3
 CONFIRM_SECONDS = 1
@@ -134,7 +136,7 @@ NOTED = {
     "site.unfix_class",
 }
 MAX_NOTED = 200
-PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
+PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info", "site.worker")
 USERS = "site.panel.users"
 
 # What is lost when cancelling, and what is kept if it is not possible.
@@ -232,6 +234,8 @@ def create_app(store: Store, watcher: Watcher, secret_key: str, old_keys: Sequen
         SIGN_INS_BY_ADDRESS=Limiter(MAX_SIGN_INS_BY_ADDRESS),
         ASKS=Limiter(MAX_ASKS),
         CANCELS=Limiter(MAX_CANCELS),
+        ACTIVATIONS=Limiter(MAX_ACTIVATIONS),
+        NOTICE_KEY=public_key(signer(store)),
         WAITING_FOR_AIMHARDER=BoundedSemaphore(MAX_WAITING_FOR_AIMHARDER),
     )
     CSRFProtect(app)
@@ -278,6 +282,20 @@ def failures() -> dict:
     unseen = current_app.config["STORE"].unseen_failures(g.user["id"]) if "user" in g else []
     title = failures_title({item["detail"] for item in unseen})
     return {"unseen_failures": unseen, "failures_title": title, "now": box_now()}
+
+
+@site.app_context_processor
+def device() -> dict:
+    """Let every page check that the notices still arrive to this device, as browsers may change its address."""
+    if "user" not in g:
+        return {}
+    username = g.user["username"]
+    return {
+        "notice_key": current_app.config["NOTICE_KEY"],
+        "endpoint": current_app.config["STORE"].device(session[TOKENS].get(username, "")),
+        # The browser remembers with it which accounts have the notices on, without keeping their email.
+        "account": hashlib.sha256(username.encode()).hexdigest()[:16],
+    }
 
 
 @site.before_request
@@ -465,6 +483,8 @@ def submit_sign_in() -> Response | tuple[str, int]:
         flash(BLOCKED)
         return render_template(SIGN_IN_PAGE, username=username), requests.codes.forbidden
     user_id = store.save_user(username, password)
+    if not user and username != store.admin:
+        notify(store, store.admin, "Hay un usuario nuevo", "Entra en «Usuarios» para ver quién es.", "/admin/")
     record_access("entered", username)
     watcher.rejected.discard(user_id)
     # Their places in AimHarder are read now, instead of waiting for the next turn.
@@ -559,6 +579,37 @@ def close_other_sessions() -> Response:
     current_app.config["STORE"].close_other_sessions(username, session[TOKENS][username])
     flash("Hemos cerrado tus otras sesiones. Solo queda abierta esta.")
     return redirect(url_for("site.profile"))
+
+
+@site.get("/recibir-avisos")
+def worker() -> Response:
+    """Return the script that shows the notices. It is not with the static files because the proxies keep those."""
+    return current_app.send_static_file("worker.js")
+
+
+@site.post("/dispositivo")
+def save_device() -> tuple[str, int]:
+    """Send the notices of the current account to this device, and a first one if the user has just turned them on."""
+    store, username = current_app.config["STORE"], g.user["username"]
+    device = [request.form[field] for field in ("endpoint", "p256dh", "auth")]
+    if not is_device(*device):
+        LOGGER.warning("User %s sent a device that is not valid", g.user["id"])
+        abort(requests.codes.bad_request)
+    if not current_app.config["ACTIVATIONS"].allow(username):
+        abort(requests.codes.too_many_requests)
+    token = session[TOKENS][username]
+    store.save_device(username, token, *device)
+    if "first" in request.form:
+        text = "Te avisaremos aquí de tus clases."
+        store.add_notice(username, box_now(), "Avisos activados", text, url_for("site.profile"), only=token)
+    return "", requests.codes.no_content
+
+
+@site.post("/dispositivo/quitar")
+def remove_device() -> tuple[str, int]:
+    """Stop sending the notices of the current account to this device."""
+    current_app.config["STORE"].remove_device(token_hash(session[TOKENS][g.user["username"]]))
+    return "", requests.codes.no_content
 
 
 @site.post("/perfil/borrar")
@@ -735,7 +786,7 @@ def add_request() -> Response:
     chosen = next((c for c in classes if c["id"] == class_id), None)
     store = current_app.config["STORE"]
     if chosen and may_ask(chosen):
-        store.add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"])
+        store.add_request(g.user["id"], class_id, chosen["className"], chosen["starts_at"], box_now())
     elif not chosen:
         flash("Esa clase ya no está disponible. Elige otra en el horario.")
     return go_back()
@@ -799,6 +850,7 @@ def cancel_place(request_id: int) -> str | Response:
         flash(TOO_MANY_CANCELS)
         return go_back()
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
+    store.record_cancel(g.user["id"], place["class_id"], place["starts_at"], box_now())
     try:
         with waiting_for_aimharder():
             answer, gone, others = give_up(place, "accept_loss" in request.form)
@@ -1045,7 +1097,7 @@ def main() -> None:
     key = os.environ["PRIMER_KEY"]
     store = Store(os.environ.get("PRIMER_DB", "primer.db"), key, os.environ["PRIMER_ADMIN"])
     watcher = Watcher(store)
-    for task in (watcher.run, Booker(store, watcher.check_soon).run):
+    for task in (watcher.run, Booker(store, watcher.check_soon).run, Sender(store).run):
         Thread(target=run_or_exit, args=(task,), daemon=True).start()
     # The cookie keys are derived from the encryption keys, so there is only one secret to set up.
     cookie_key, *old_keys = [hashlib.sha256(b"cookies" + one.encode()).hexdigest() for one in key.split(",")]

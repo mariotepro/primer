@@ -15,6 +15,7 @@ from pathlib import Path
 import requests
 from cryptography.fernet import Fernet
 from fake_aimharder import WOD, FakeAimHarder
+from fake_push import FakePush
 
 ADMIN, ANA, LUIS = "admin@box.es", "ana@box.es", "luis@box.es"
 PASSWORD = "buena"
@@ -45,6 +46,7 @@ class World:
         self.go_to(MORNING)
         self.box = FakeAimHarder(self.now)
         self.box.passwords = dict.fromkeys((ADMIN, ANA, LUIS), PASSWORD)
+        self.push = FakePush()
         # It is kept for the app, so that no other test takes its port while the app is stopped.
         self.socket = socket.socket()
         self.socket.bind(("127.0.0.1", 0))
@@ -56,6 +58,7 @@ class World:
             "PRIMER_ADMIN": ADMIN,
             "PRIMER_DB": str(folder / "primer.db"),
             "TEST_AIMHARDER": self.box.url,
+            "TEST_PUSH": self.push.host,
             "TEST_CLOCK": str(self.clock_file),
             "TEST_SOCKET": str(self.socket.fileno()),
         }
@@ -164,6 +167,10 @@ class Browser:
         """Return the text of the window that tells about the classes without a place, or nothing if it is not shown."""
         window = re.search(r'<dialog id="failures".*?</dialog>', self.get("/").text, re.DOTALL)
         return re.sub(r"<[^>]+>|\s+", " ", window.group()) if window else ""
+
+    def turn_on(self, device, **changes):
+        """Turn on the notices of a device, as the button of the profile does."""
+        return self.post("/dispositivo", first="1", **{**device.data, **changes})
 
     def statuses(self):
         """Return only the statuses."""

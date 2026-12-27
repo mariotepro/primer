@@ -9,6 +9,22 @@
   <button>Guardar</button>
 </form>
 
+<section id="notices" hidden>
+  <h2>Avisos en este dispositivo</h2>
+  <div data-state="off" hidden>
+    <p>Te avisaremos aquí cuando reservemos una clase que tenías programada y cuando pase algo con tus reservas.</p>
+    <button id="turn-on">Activar avisos</button>
+  </div>
+  <div data-state="on" hidden>
+    <p>Los avisos están activados en este dispositivo.</p>
+    <button id="turn-off" class="secondary">Desactivar avisos</button>
+  </div>
+  <p data-state="iphone" hidden>Para recibir avisos en el iPhone o el iPad, añade Prímer a la pantalla de inicio. En Safari, pulsa el botón de compartir y después «Añadir a pantalla de inicio». Abre Prímer desde ahí y vuelve a tu perfil.</p>
+  <p data-state="blocked" hidden>Este dispositivo no deja que Prímer te avise. Permite las notificaciones de Prímer en los ajustes del dispositivo o del navegador y vuelve aquí.</p>
+  <p data-state="unsupported" hidden>Este navegador no puede recibir avisos. Actualízalo o prueba con otro.</p>
+  <p class="notice" role="alert" hidden></p>
+</section>
+
 <h2>Cuenta de AimHarder</h2>
 <p>Tu cuenta es <strong>{{ g.user.username }}</strong>. Si cambias la contraseña en AimHarder, cierra la sesión aquí y entra con la nueva. Si no, Prímer no podrá reservar por ti.</p>
 
