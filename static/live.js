@@ -2,7 +2,7 @@
 // something has changed. Without this file, the buttons load the page again and the changes are seen then.
 
 const CHECK_EVERY_MS = 2000;
-const MESSAGE_LASTS_MS = 6000;
+const MESSAGE_LASTS_MS = 10_000;
 let isChecking = false;
 
 // For the pages that ask or explain something, which would otherwise take the place of this one.

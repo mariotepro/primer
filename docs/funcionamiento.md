@@ -94,6 +94,8 @@ stateDiagram-v2
     E --> [*]: Cancelar
 ```
 
+Si al cancelar AimHarder ya no tiene la plaza, la petición se borra en lugar de quedar como «No reservada». Si AimHarder da un estado desconocido pero hay número de reserva, la plaza se conserva y se puede cancelar.
+
 Si una plaza que se consiguió fuera de Prímer desaparece de AimHarder, se quita de la lista sin avisar, porque lo normal es que la haya dejado el propio usuario.
 
 ## Qué hace el vigilante
@@ -248,7 +250,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 | Usuario | Quitar una clase fija | Elige entre quitar solo esa fecha o todas las semanas | Si ya tiene plaza, se le dice que no se ha cancelado |
 | Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |
 | Usuario | Reintentar o quitar una clase | Vuelve a la cola, o se borra | |
-| Usuario | Cancelar una plaza | Se le pregunta y se cancela en AimHarder | Si es tarde, se le avisa de que pierde la clase y decide. Si falla, conserva la plaza |
+| Usuario | Cancelar una plaza | Se le pregunta y se cancela en AimHarder | Si es tarde, se le avisa de que pierde la clase y decide. Si falla, conserva la plaza. Si AimHarder ya no la tenía a su nombre, se quita de sus clases y se le dice qué otras le quedan ese día |
 | Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | |
 | Usuario | Usar varias cuentas en el mismo móvil | Cambia de una a otra desde su perfil | Una página abierta con la cuenta anterior no actúa sobre la nueva |
 | Usuario | Cerrar la sesión de un dispositivo perdido | Desde su perfil, cierra todas menos la que usa | |

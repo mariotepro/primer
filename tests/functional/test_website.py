@@ -282,7 +282,61 @@ def test_cancelling_a_place_that_is_already_lost(world):
     page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
 
     # Asserts
-    assert "ya no tienes plaza en esa clase" in page.text
+    assert "AimHarder ya no tenía esta clase a tu nombre" in page.text
+    assert "Ese día todavía tienes" not in page.text
+    assert world.box.count(ANA, "cancel") == 0
+    assert ana.statuses() == []
+    assert ana.failures() == ""
+
+
+def test_cancelling_a_place_changed_for_another_in_aimharder(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.places[PLACE].clear()
+    world.box.places[CORE, PLACE[1]][ANA] = BOOKED
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
+
+    # Asserts
+    assert "Ese día todavía tienes a tu nombre CORE a las 19:00" in page.text
+    assert world.box.count(ANA, "cancel") == 0
+    ana.wait_for("booked")
+    assert ana.failures() == ""
+
+
+def test_a_place_with_an_unknown_status_is_kept_and_can_be_cancelled(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.places[PLACE][ANA] = 7
+    reads = world.box.count(ANA, "classes")
+    ana.sign_in(ANA)
+    wait_until(lambda: world.box.count(ANA, "classes") >= reads + 16, "the places are read again")
+    kept = ana.statuses()
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
+
+    # Asserts
+    assert kept == ["booked"]
+    assert "Hemos cancelado tu clase en AimHarder" in page.text
+    assert world.box.places[PLACE] == {}
+
+
+def test_cancelling_when_aimharder_does_not_show_the_class(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.faults[ANA, "classes"] = [{"bookings": []}]
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
+
+    # Asserts
+    assert "AimHarder no responde" in page.text
+    assert ana.statuses() == ["booked"]
     assert world.box.count(ANA, "cancel") == 0
 
 

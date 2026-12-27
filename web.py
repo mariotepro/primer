@@ -39,12 +39,12 @@ from booker import OPENS_BEFORE, Booker, box_now, recorder
 from booker import sign_in as open_session
 from limits import WINDOW_MINUTES, Limiter
 from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, SESSION_LASTS, SESSION_UNUSED, WAITLISTED, Slot, Store
-from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_status
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, has_place
 from weekly import missing_days, plan_fixed, typical_classes
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.0"
+VERSION = "2.1"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -119,6 +119,10 @@ NOT_CANCELLED = {
     WAITLISTED: "AimHarder no ha cancelado la clase, así que sigues en la lista de espera. "
     "Vuelve a probar o cancela en AimHarder.",
 }
+ALREADY_GONE = (
+    "AimHarder ya no tenía esta clase a tu nombre, así que no había nada que cancelar. La hemos quitado de tus clases."
+)
+STILL_YOURS = "Ese día todavía tienes a tu nombre {}. Si no vas a ir, cancela también."
 BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administrador."
 SESSION_OVER = "Tu sesión se ha cerrado. Vuelve a entrar."
 TOO_MANY_SIGN_INS = f"Ha habido demasiados intentos de entrar. Espera {WINDOW_MINUTES} minutos y vuelve a probar."
@@ -731,15 +735,20 @@ def cancel_place(request_id: int) -> str | Response:
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
         with waiting_for_aimharder():
-            answer = give_up(place, "accept_loss" in request.form)
+            answer, others = give_up(place, "accept_loss" in request.form)
     except LoginError:
         LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
         LOGGER.debug(STACK_TRACE, exc_info=True)
         flash(CANNOT_SIGN_IN)
         return go_back()
     if answer is None:
+        # The user wanted to leave it, so it must not stay as a lost place that can be asked for again.
+        store.delete_cancelled(g.user["id"], request_id)
         watcher.check_soon([g.user["username"]])
-        return no_place()
+        flash(ALREADY_GONE)
+        if others:
+            flash(STILL_YOURS.format(" y ".join(others)))
+        return go_back()
     state = answer.get("cancelState")
     LOGGER.info("Request %s: cancelState %s", request_id, state)
     if state == TOO_LATE:
@@ -754,13 +763,21 @@ def cancel_place(request_id: int) -> str | Response:
     return go_back()
 
 
-def give_up(place: dict, accept_loss: bool) -> dict | None:
-    """Cancel a place and return what AimHarder answers, or None if the user no longer has it."""
+def give_up(place: dict, accept_loss: bool) -> tuple[dict | None, list[str]]:
+    """Cancel a place and return what AimHarder answers, or None and the other classes of that day if it is gone."""
     client = open_session(current_app.config["STORE"], g.user["username"], g.user["password"])
     # The place may have changed since it was read, and AimHarder needs its own number of the booking.
-    classes = client.classes(place["starts_at"].date())
-    item = next((c for c in classes if c["id"] == place["class_id"] and place_status(c)), None)
-    return client.cancel(item["idres"], accept_loss=accept_loss) if item else None
+    day = place["starts_at"].date()
+    classes = client.classes(day)
+    item = next((c for c in classes if c["id"] == place["class_id"]), None)
+    if item is None:
+        # It is more likely a failed answer than a lost place.
+        raise ConnectionError("AimHarder no ha enseñado la clase")
+    LOGGER.info("Request %s: bookState %s before cancelling", place["id"], item["bookState"])
+    if has_place(item):
+        return client.cancel(item["idres"], accept_loss=accept_loss), []
+    kept = [(start_time(c, day), c["className"]) for c in classes if has_place(c)]
+    return None, [f"{name} a las {starts_at:%H:%M}" for starts_at, name in sorted(kept) if starts_at > box_now()]
 
 
 @panel.get("/")

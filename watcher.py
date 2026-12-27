@@ -45,6 +45,12 @@ def next_turn(now: datetime) -> datetime:
     return max(turn, datetime.combine(turn.date(), NIGHT_ENDS))
 
 
+def has_place(item: dict) -> bool:
+    """Tell whether a user has a booking in a class, even if its status is one that we do not know."""
+    has_booking = item["bookState"] is not None and item.get("idres") is not None
+    return item["cancelledId"] is None and (has_booking or item["bookState"] in RESULTS)
+
+
 class Watcher:
     """Reads AimHarder from time to time, so that the website only has to read the database."""
 
@@ -160,7 +166,7 @@ class Watcher:
     def _check_place(self, request: UserRequest, found: dict[tuple[int, datetime], dict]) -> None:
         """Record that a place has been lost, if it has."""
         item = found.get((request.class_id, request.starts_at))
-        if item and place_status(item):
+        if item and has_place(item):
             return
         LOGGER.info("Request %s: the place is lost", request.id)
         cancelled = item is not None and item["cancelledId"] is not None

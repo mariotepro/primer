@@ -930,9 +930,40 @@ def test_a_place_already_lost_in_aimharder_is_not_cancelled(app, store, watcher,
     page = client.post(CANCEL, follow_redirects=True)
 
     # Asserts
-    assert "ya no tienes plaza en esa clase" in page.text
+    assert "AimHarder ya no tenía esta clase a tu nombre" in page.text
     box.return_value.cancel.assert_not_called()
     assert watcher.wake.is_set()
+    assert store.user_requests(1, since=NOW) == []
+
+
+def test_a_place_changed_for_another_tells_which_one_is_left(app, store, box):
+    # Data
+    client = booked(app, store)
+    left = {**box_class(OPEN_ID, "10", "OPEN"), "bookState": 1}
+
+    # Mock methods
+    box.return_value.classes.return_value = [box_class(WOD_ID, "19", "WOD"), left]
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert "Ese día todavía tienes a tu nombre OPEN a las 10:00" in page.text
+
+
+def test_a_place_is_kept_if_aimharder_does_not_show_its_class(app, store, box):
+    # Data
+    client = booked(app, store)
+
+    # Mock methods
+    box.return_value.classes.return_value = []
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert "AimHarder no responde" in page.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["booked"]
 
 
 @pytest.mark.parametrize(("username", "status"), [(ANA, "pending"), (LUIS, "booked")])
