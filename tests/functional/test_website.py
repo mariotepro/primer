@@ -4,7 +4,19 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from fake_aimharder import BOOKED, CORE, CUT_BEFORE, DOWN, HANG_AFTER, NOT_JSON, REDIRECTED, REJECTED, WAITLISTED, WOD
+from fake_aimharder import (
+    BOOKED,
+    CORE,
+    CUT_AFTER,
+    CUT_BEFORE,
+    DOWN,
+    HANG_AFTER,
+    NOT_JSON,
+    REDIRECTED,
+    REJECTED,
+    WAITLISTED,
+    WOD,
+)
 from cryptography.fernet import Fernet
 from world import ADMIN, ANA, LUIS, MORNING, OPENS, STARTS, Browser, wait_until
 
@@ -243,11 +255,24 @@ def test_asking_twice_keeps_one_request(world):
         ([{"cancelState": 2}], True, [], "Hemos cancelado tu clase en AimHarder"),
         ([{"cancelState": 3, "errorMssg": "No se puede"}], False, ["booked"], "AimHarder dice: «No se puede»"),
         ([{}], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
-        ([CUT_BEFORE], False, ["booked"], "AimHarder no responde"),
-        ([DOWN], False, ["booked"], "AimHarder no responde"),
-        ([[]], False, ["booked"], "AimHarder no responde"),
+        ([{"cancelState": 1}], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
+        ([CUT_BEFORE], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
+        ([CUT_AFTER], False, [], "Hemos cancelado tu clase en AimHarder"),
+        ([DOWN], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
+        ([[]], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
     ],
-    ids=["on time", "late", "late and accepted", "rejected", "empty", "cut", "down", "a list"],
+    ids=[
+        "on time",
+        "late",
+        "late and accepted",
+        "rejected",
+        "empty",
+        "said but not done",
+        "cut before",
+        "cut after",
+        "down",
+        "a list",
+    ],
 )
 @pytest.mark.parametrize("state", ["booked", "waitlisted"])
 def test_cancelling_a_place(world, state, answers, accepts, left, text):
@@ -282,7 +307,94 @@ def test_cancelling_a_place_that_is_already_lost(world):
     page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
 
     # Asserts
-    assert "ya no tienes plaza en esa clase" in page.text
+    assert "AimHarder ya no tenía esta clase a tu nombre" in page.text
+    assert "Ese día todavía tienes" not in page.text
+    assert world.box.count(ANA, "cancel") == 0
+    assert ana.statuses() == []
+    assert ana.failures() == ""
+
+
+def test_what_happens_with_a_class_can_be_found_out_later(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.faults[ANA, "cancel"] = [{"cancelState": 2, "limitMssg": "Fuera de plazo"}]
+    address = f"/reservas/{ana.request_id()}/cancelar"
+
+    # Invoke method
+    ana.get(address)
+    ana.post(address)
+    ana.post(address, accept_loss="1")
+
+    # Asserts
+    steps = world.steps()
+    done = [(source, action) for source, action, _ in steps]
+    late = [
+        ("user", "site.confirm_cancel"),
+        ("aimharder", "class before cancelling"),
+        ("aimharder", "cancel"),
+        ("user", "site.cancel_place"),
+    ]
+    accepted = [
+        ("aimharder", "class before cancelling"),
+        ("aimharder", "cancel"),
+        ("aimharder", "class after cancelling"),
+        ("user", "site.cancel_place"),
+    ]
+    assert done[-8:] == late + accepted
+    assert "Fuera de plazo" in steps[-6][2]
+    assert "Hemos cancelado tu clase" in steps[-1][2]
+    assert "buena" not in str(steps)
+
+
+def test_cancelling_a_place_changed_for_another_in_aimharder(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.places[PLACE].clear()
+    world.box.places[CORE, PLACE[1]][ANA] = BOOKED
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
+
+    # Asserts
+    assert "Ese día todavía tienes a tu nombre CORE a las 19:00" in page.text
+    assert world.box.count(ANA, "cancel") == 0
+    ana.wait_for("booked")
+    assert ana.failures() == ""
+
+
+def test_a_place_with_an_unknown_status_is_kept_and_can_be_cancelled(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.places[PLACE][ANA] = 7
+    reads = world.box.count(ANA, "classes")
+    ana.sign_in(ANA)
+    wait_until(lambda: world.box.count(ANA, "classes") >= reads + 16, "the places are read again")
+    kept = ana.statuses()
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
+
+    # Asserts
+    assert kept == ["booked"]
+    assert "Hemos cancelado tu clase en AimHarder" in page.text
+    assert world.box.places[PLACE] == {}
+
+
+def test_cancelling_when_aimharder_does_not_show_the_class(world):
+    # Data
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked")
+    world.box.faults[ANA, "classes"] = [{"bookings": []}]
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/cancelar")
+
+    # Asserts
+    assert "AimHarder no responde" in page.text
+    assert ana.statuses() == ["booked"]
     assert world.box.count(ANA, "cancel") == 0
 
 

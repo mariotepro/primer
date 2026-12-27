@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import sqlite3
+import time
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -34,17 +35,30 @@ from flask_wtf.csrf import CSRFError
 from itsdangerous import BadSignature
 from werkzeug.wrappers import Response
 
-from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
-from booker import OPENS_BEFORE, Booker, box_now, recorder
+from aimharder import TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
+from booker import OPENS_BEFORE, Booker, box_now, note, recorder
 from booker import sign_in as open_session
 from limits import WINDOW_MINUTES, Limiter
-from store import BOOKED, FAILED, LOG_KEPT, LOG_SHOWN, PENDING, SESSION_LASTS, SESSION_UNUSED, WAITLISTED, Slot, Store
-from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, place_status
+from store import (
+    BOOKED,
+    FAILED,
+    FROM_AIMHARDER,
+    FROM_USER,
+    LOG_KEPT,
+    LOG_SHOWN,
+    PENDING,
+    SESSION_LASTS,
+    SESSION_UNUSED,
+    WAITLISTED,
+    Slot,
+    Store,
+)
+from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, has_place
 from weekly import missing_days, plan_fixed, typical_classes
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.0"
+VERSION = "2.0.1"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -58,6 +72,11 @@ MAX_SIGN_INS = 10
 MAX_SIGN_INS_BY_ADDRESS = 30
 MAX_ASKS = 100
 MAX_CANCELS = 30
+# After cancelling, the place is looked for in AimHarder, which may take a moment to remove it.
+CONFIRM_ATTEMPTS = 3
+CONFIRM_SECONDS = 1
+# AimHarder has not answered, or its answer is not valid.
+NO_ANSWER = (requests.RequestException, ConnectionError, SessionExpired)
 # Two a day in all the days of the schedule.
 MAX_PENDING = 30
 # Two a day, too.
@@ -104,6 +123,17 @@ FIXED_CLASSES = "site.fixed_classes"
 SIGN_IN = "site.sign_in"
 SIGN_IN_PAGE = "sign_in.html"
 ERROR_PAGE = "error.html"
+# The buttons of the classes. What the user does with them is kept, to find out later what went wrong.
+NOTED = {
+    "site.add_request",
+    "site.confirm_cancel",
+    "site.cancel_place",
+    "site.confirm_remove",
+    "site.remove_request",
+    "site.fix_class",
+    "site.unfix_class",
+}
+MAX_NOTED = 200
 PUBLIC = (SIGN_IN, "site.submit_sign_in", "site.info")
 USERS = "site.panel.users"
 
@@ -119,6 +149,13 @@ NOT_CANCELLED = {
     WAITLISTED: "AimHarder no ha cancelado la clase, así que sigues en la lista de espera. "
     "Vuelve a probar o cancela en AimHarder.",
 }
+NOT_CONFIRMED = (
+    "No sabemos si AimHarder ha cancelado la clase, así que sigue en tus clases. Entra en AimHarder para comprobarlo."
+)
+ALREADY_GONE = (
+    "AimHarder ya no tenía esta clase a tu nombre, así que no había nada que cancelar. La hemos quitado de tus clases."
+)
+STILL_YOURS = "Ese día todavía tienes a tu nombre {}. Si no vas a ir, cancela también."
 BLOCKED = "Tu cuenta está bloqueada y no puedes entrar. Habla con el administrador."
 SESSION_OVER = "Tu sesión se ha cerrado. Vuelve a entrar."
 TOO_MANY_SIGN_INS = f"Ha habido demasiados intentos de entrar. Espera {WINDOW_MINUTES} minutos y vuelve a probar."
@@ -263,6 +300,34 @@ def require_user() -> Response | None:
             reason = BLOCKED
         # There may be several accounts open, so it has to say which one.
         flash(f"{username}: {reason}")
+    return answer
+
+
+@site.before_request
+def remember_class() -> None:
+    """Remember which class a button is about, as it may no longer be known after the button has done its work."""
+    if request.endpoint in NOTED and "request_id" in request.view_args:
+        try:
+            asked = current_app.config["STORE"].user_requests(g.user["id"], since=box_now())
+        except sqlite3.Error as error:
+            # The button matters more than its record.
+            LOGGER.warning("Could not remember a class: %s", error)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+            return
+        g.asked = next((r for r in asked if r["id"] == request.view_args["request_id"]), None)
+
+
+@site.after_request
+def note_button(answer: Response) -> Response:
+    """Keep which button the user has pressed and what the app has told them."""
+    if request.endpoint in NOTED and "user" in g:
+        detail = {
+            "form": {k: v[:MAX_NOTED] for k, v in request.form.items() if k != "csrf_token"},
+            "request": g.get("asked"),
+            "code": answer.status_code,
+            "told": [text for _, text in session.get("_flashes", [])],
+        }
+        note(current_app.config["STORE"], g.user["username"], FROM_USER, request.endpoint, detail)
     return answer
 
 
@@ -731,36 +796,89 @@ def cancel_place(request_id: int) -> str | Response:
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
         with waiting_for_aimharder():
-            answer = give_up(place, "accept_loss" in request.form)
+            answer, gone, others = give_up(place, "accept_loss" in request.form)
     except LoginError:
         LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
         LOGGER.debug(STACK_TRACE, exc_info=True)
         flash(CANNOT_SIGN_IN)
         return go_back()
     if answer is None:
-        watcher.check_soon([g.user["username"]])
-        return no_place()
-    state = answer.get("cancelState")
-    LOGGER.info("Request %s: cancelState %s", request_id, state)
-    if state == TOO_LATE:
-        return ask_to_cancel(place, quote(answer.get("limitMssg")) or LATE[place["status"]])
-    if state == CANCELLED:
+        # The user wanted to leave it, so it must not stay as a lost place that can be asked for again.
         store.delete_cancelled(g.user["id"], request_id)
-        # The watcher may have read the place just before, so it has to look again.
         watcher.check_soon([g.user["username"]])
+        flash(ALREADY_GONE)
+        if others:
+            flash(STILL_YOURS.format(" y ".join(others)))
+        return go_back()
+    if answer.get("cancelState") == TOO_LATE:
+        return ask_to_cancel(place, quote(answer.get("limitMssg")) or LATE[place["status"]])
+    # The watcher may have read the place just before, so it has to look again.
+    watcher.check_soon([g.user["username"]])
+    message = quote(answer.get("errorMssg"))
+    if gone:
+        store.delete_cancelled(g.user["id"], request_id)
         flash("Hemos cancelado tu clase en AimHarder.")
+    elif gone is None and not message:
+        flash(NOT_CONFIRMED)
     else:
-        flash(quote(answer.get("errorMssg")) or NOT_CANCELLED[place["status"]])
+        flash(message or NOT_CANCELLED[place["status"]])
     return go_back()
 
 
-def give_up(place: dict, accept_loss: bool) -> dict | None:
-    """Cancel a place and return what AimHarder answers, or None if the user no longer has it."""
+def give_up(place: dict, accept_loss: bool) -> tuple[dict | None, bool | None, list[str]]:
+    """Cancel a place and return what AimHarder answers and whether the place is gone, or None if it is not known.
+
+    If there was nothing to cancel there is no answer, and the other classes of that day are returned too.
+    """
     client = open_session(current_app.config["STORE"], g.user["username"], g.user["password"])
     # The place may have changed since it was read, and AimHarder needs its own number of the booking.
-    classes = client.classes(place["starts_at"].date())
-    item = next((c for c in classes if c["id"] == place["class_id"] and place_status(c)), None)
-    return client.cancel(item["idres"], accept_loss=accept_loss) if item else None
+    day = place["starts_at"].date()
+    classes = client.classes(day)
+    item = next((c for c in classes if c["id"] == place["class_id"]), None)
+    note(current_app.config["STORE"], g.user["username"], FROM_AIMHARDER, "class before cancelling", item)
+    booking_id = item and item.get("idres")
+    if item is None or (booking_id is None and has_place(item)):
+        # It is more likely a failed answer than a lost place.
+        raise ConnectionError("AimHarder no ha enseñado la clase o el número de la reserva")
+    LOGGER.info("Request %s: bookState %s before cancelling", place["id"], item["bookState"])
+    # With a booking number it is always tried, whatever the status says.
+    if booking_id is not None:
+        answer = send_cancellation(client, booking_id, accept_loss)
+        LOGGER.info("Request %s: cancelState %s", place["id"], answer.get("cancelState"))
+        return answer, answer.get("cancelState") != TOO_LATE and is_gone(client, place), []
+    kept = [(start_time(c, day), c["className"]) for c in classes if has_place(c)]
+    return None, True, [f"{name} a las {starts_at:%H:%M}" for starts_at, name in sorted(kept) if starts_at > box_now()]
+
+
+def send_cancellation(client: AimHarder, booking_id: int, accept_loss: bool) -> dict:
+    """Cancel a booking and return the answer, which is empty if it is lost: it may have been cancelled or not."""
+    try:
+        return client.cancel(booking_id, accept_loss=accept_loss)
+    except NO_ANSWER as error:
+        LOGGER.warning("The answer to a cancellation was lost: %s", type(error).__name__)
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+        return {}
+
+
+def is_gone(client: AimHarder, place: dict) -> bool | None:
+    """Look in AimHarder whether a place is really gone, or return None if it cannot be known."""
+    gone = None
+    for attempt in range(CONFIRM_ATTEMPTS):
+        if attempt:
+            time.sleep(CONFIRM_SECONDS)
+        try:
+            classes = client.classes(place["starts_at"].date())
+        except NO_ANSWER as error:
+            LOGGER.warning("Could not confirm a cancellation: %s", type(error).__name__)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+            return None
+        item = next((c for c in classes if c["id"] == place["class_id"]), None)
+        note(current_app.config["STORE"], g.user["username"], FROM_AIMHARDER, "class after cancelling", item)
+        gone = None if item is None else not has_place(item)
+        if gone:
+            break
+    LOGGER.info("Request %s: gone after cancelling: %s", place["id"], gone)
+    return gone
 
 
 @panel.get("/")

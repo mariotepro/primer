@@ -1,5 +1,6 @@
 """Books each pending request as soon as AimHarder opens the class."""
 
+import json
 import logging
 import sqlite3
 import time
@@ -75,6 +76,15 @@ def recorder(store: Store, username: str) -> Recorder:
             LOGGER.debug(STACK_TRACE, exc_info=True)
 
     return record
+
+
+def note(store: Store, username: str, source: str, action: str, detail: object) -> None:
+    """Keep a step to find out later what went wrong. It never fails, as what is being done matters more."""
+    try:
+        store.save_step(username, box_now(), source, action, json.dumps(detail, ensure_ascii=False, default=str))
+    except sqlite3.Error as error:
+        LOGGER.warning("Could not save a step: %s", error)
+        LOGGER.debug(STACK_TRACE, exc_info=True)
 
 
 def sign_in(store: Store, username: str, encrypted_password: bytes) -> AimHarder:

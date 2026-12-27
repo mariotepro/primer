@@ -10,8 +10,8 @@ from threading import Event
 import requests
 
 from aimharder import LoginError, SessionExpired, explain, start_time
-from booker import RESULTS, box_now, sign_in
-from store import DOWNLOADED, FAILED, PENDING, WAITLISTED, Store, UserRequest
+from booker import RESULTS, box_now, note, sign_in
+from store import DOWNLOADED, FAILED, FROM_PRIMER, PENDING, WAITLISTED, Store, UserRequest
 from weekly import plan_fixed
 
 DAYS_AHEAD = 15
@@ -43,6 +43,12 @@ def next_turn(now: datetime) -> datetime:
     if turn.time() >= NIGHT_STARTS:
         return datetime.combine(turn.date() + timedelta(days=1), NIGHT_ENDS)
     return max(turn, datetime.combine(turn.date(), NIGHT_ENDS))
+
+
+def has_place(item: dict) -> bool:
+    """Tell whether a user has a booking in a class, even if its status is one that we do not know."""
+    has_booking = item["bookState"] is not None and item.get("idres") is not None
+    return item["cancelledId"] is None and (has_booking or item["bookState"] in RESULTS)
 
 
 class Watcher:
@@ -155,14 +161,15 @@ class Watcher:
         for request in placed:
             # An empty day is more likely a failed answer than every class being cancelled.
             if classes_by_day.get(request.starts_at.date()):
-                self._check_place(request, found)
+                self._check_place(username, request, found)
 
-    def _check_place(self, request: UserRequest, found: dict[tuple[int, datetime], dict]) -> None:
+    def _check_place(self, username: str, request: UserRequest, found: dict[tuple[int, datetime], dict]) -> None:
         """Record that a place has been lost, if it has."""
         item = found.get((request.class_id, request.starts_at))
-        if item and place_status(item):
+        if item and has_place(item):
             return
         LOGGER.info("Request %s: the place is lost", request.id)
+        note(self.store, username, FROM_PRIMER, "place lost", {"starts_at": request.starts_at, "shown": item})
         cancelled = item is not None and item["cancelledId"] is not None
         if request.imported and not cancelled:
             # The user left the class in AimHarder, or it is now recorded at another time.

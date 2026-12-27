@@ -94,6 +94,10 @@ stateDiagram-v2
     E --> [*]: Cancelar
 ```
 
+Al cancelar, Prímer vuelve a leer la clase en AimHarder, hasta 3 veces, y solo la da por cancelada si la plaza ya no está. Vale también si se pierde la respuesta a la cancelación. Si la plaza sigue ahí o no se puede leer, la clase se queda en la lista y se avisa.
+
+Si al cancelar AimHarder ya no tiene la plaza, la petición se borra en lugar de quedar como «No reservada». Si AimHarder da un estado desconocido pero hay número de reserva, la plaza se conserva y se puede cancelar.
+
 Si una plaza que se consiguió fuera de Prímer desaparece de AimHarder, se quita de la lista sin avisar, porque lo normal es que la haya dejado el propio usuario.
 
 ## Qué hace el vigilante
@@ -219,6 +223,7 @@ El servidor lo comprueba en cada petición. Quien no ha entrado solo ve la entra
 |---|---|---|
 | Actividad (`log`) | Intentos de reservar y de leer el horario | 30 días |
 | Accesos (`accesses`) | Entradas, fallos y lo que hace el administrador | 30 días, 10.000 como mucho |
+| Pasos (`steps`) | Lo que hace el usuario con sus clases, lo que se envía a AimHarder y lo que contesta, por orden | 30 días, 20.000 como mucho |
 | Respuestas (`answers`) | Lo que contesta AimHarder | Hasta borrar la cuenta |
 | Mensajes del contenedor | Avisos y errores técnicos, con el número de usuario y sin su correo | Lo que guarde Docker |
 
@@ -236,6 +241,20 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 - El horario que llega bien no se guarda. De los accesos solo queda el tipo de error y su código, nunca la contraseña ni la sesión.
 - No caduca. Se borra con la cuenta.
 
+## Averiguar qué ha pasado con una clase
+
+La tabla `steps` guarda en orden todo lo que pasa con las clases de cada usuario:
+
+| `source` | Qué es |
+|---|---|
+| `user` | El botón que ha pulsado, la clase y cómo estaba antes, el código de la respuesta y lo que se le ha dicho |
+| `aimharder` | Lo que se ha enviado y lo que ha contestado, y cómo aparecía la clase antes y después de cancelar |
+| `primer` | Las plazas que el vigilante da por perdidas y cómo aparecía la clase en ese momento |
+
+Se lee con la base abierta en modo lectura, por ejemplo: `SELECT happened_at, source, action, detail FROM steps WHERE username = ? ORDER BY id`. No lleva contraseñas ni códigos de sesión.
+
+Una página caducada o de otra sesión se rechaza antes de saber de quién es, así que solo queda en los mensajes del contenedor.
+
 ## Casos de uso
 
 | Quién | Qué quiere | Qué pasa | Si algo va mal |
@@ -248,7 +267,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 | Usuario | Quitar una clase fija | Elige entre quitar solo esa fecha o todas las semanas | Si ya tiene plaza, se le dice que no se ha cancelado |
 | Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |
 | Usuario | Reintentar o quitar una clase | Vuelve a la cola, o se borra | |
-| Usuario | Cancelar una plaza | Se le pregunta y se cancela en AimHarder | Si es tarde, se le avisa de que pierde la clase y decide. Si falla, conserva la plaza |
+| Usuario | Cancelar una plaza | Se le pregunta, se cancela en AimHarder y se comprueba que la plaza ha desaparecido | Si es tarde, se le avisa de que pierde la clase y decide. Si falla o no se puede comprobar, la clase sigue en su lista y se le dice. Si AimHarder ya no la tenía a su nombre, se quita de sus clases y se le dice qué otras le quedan ese día |
 | Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | |
 | Usuario | Usar varias cuentas en el mismo móvil | Cambia de una a otra desde su perfil | Una página abierta con la cuenta anterior no actúa sobre la nueva |
 | Usuario | Cerrar la sesión de un dispositivo perdido | Desde su perfil, cierra todas menos la que usa | |

@@ -18,12 +18,18 @@ WAITLISTED = "waitlisted"
 FAILED = "failed"
 DOWNLOADED = "downloaded"
 
+# Who took each step.
+FROM_USER = "user"
+FROM_AIMHARDER = "aimharder"
+FROM_PRIMER = "primer"
+
 # AimHarder does not tell when a penalty ends, but they last two days.
 PENALTY_LASTS = timedelta(days=2)
 LOG_KEPT = timedelta(days=30)
 LOG_SHOWN = 200
 # So that whoever tries to sign in all the time does not fill the disk.
 MAX_ACCESSES = 10_000
+MAX_STEPS = 20_000
 # A session ends when it has not been used for a while, and in any case after a year.
 SESSION_UNUSED = timedelta(days=90)
 SESSION_LASTS = timedelta(days=365)
@@ -83,6 +89,14 @@ CREATE TABLE IF NOT EXISTS accesses (
     username TEXT NOT NULL,
     address TEXT NOT NULL,
     affected TEXT
+);
+CREATE TABLE IF NOT EXISTS steps (
+    id INTEGER PRIMARY KEY,
+    happened_at TEXT NOT NULL,
+    username TEXT NOT NULL,
+    source TEXT NOT NULL,
+    action TEXT NOT NULL,
+    detail TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS fixed_classes (
     user_id INTEGER NOT NULL REFERENCES users (id),
@@ -338,6 +352,7 @@ class Store:
             if deleted:
                 db.execute("DELETE FROM log WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM answers WHERE username = ?", (deleted["username"],))
+                db.execute("DELETE FROM steps WHERE username = ?", (deleted["username"],))
                 db.execute("DELETE FROM accesses WHERE ? IN (username, affected)", (deleted["username"],))
                 db.execute("DELETE FROM schedules WHERE username = ?", (deleted["username"],))
                 self.schedules.pop(deleted["username"], None)
@@ -622,6 +637,27 @@ class Store:
                 "ON CONFLICT DO UPDATE SET last_at = excluded.last_at, times = times + 1",
                 (action, sent, answer, moment, moment, username),
             )
+            self._add_step(db, username, answered_at, FROM_AIMHARDER, action, f"{sent} -> {answer}")
+
+    def save_step(self, username: str, happened_at: datetime, source: str, action: str, detail: str) -> None:
+        """Keep something that has happened with the classes of a user, to find out later what went wrong."""
+        with self._transaction() as db:
+            self._add_step(db, username, happened_at, source, action, detail)
+
+    def _add_step(
+        self, db: sqlite3.Connection, username: str, happened_at: datetime, source: str, action: str, detail: str
+    ) -> None:
+        """Add a step in order, and drop the old ones and those that do not fit."""
+        db.execute(
+            "DELETE FROM steps WHERE happened_at < ? "
+            "OR id <= (SELECT id FROM steps ORDER BY id DESC LIMIT 1 OFFSET ?)",
+            ((happened_at - LOG_KEPT).isoformat(), MAX_STEPS - 1),
+        )
+        db.execute(
+            "INSERT INTO steps (happened_at, username, source, action, detail) "
+            "SELECT ?, username, ?, ?, ? FROM users WHERE username = ?",
+            (happened_at.isoformat(), source, action, detail, username),
+        )
 
     def log(self, bookings: bool) -> list[dict]:
         """Return the latest attempts to book, or to read the schedule, the newest first."""
