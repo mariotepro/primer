@@ -4,7 +4,19 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
-from fake_aimharder import BOOKED, CORE, CUT_BEFORE, DOWN, HANG_AFTER, NOT_JSON, REDIRECTED, REJECTED, WAITLISTED, WOD
+from fake_aimharder import (
+    BOOKED,
+    CORE,
+    CUT_AFTER,
+    CUT_BEFORE,
+    DOWN,
+    HANG_AFTER,
+    NOT_JSON,
+    REDIRECTED,
+    REJECTED,
+    WAITLISTED,
+    WOD,
+)
 from cryptography.fernet import Fernet
 from world import ADMIN, ANA, LUIS, MORNING, OPENS, STARTS, Browser, wait_until
 
@@ -243,11 +255,24 @@ def test_asking_twice_keeps_one_request(world):
         ([{"cancelState": 2}], True, [], "Hemos cancelado tu clase en AimHarder"),
         ([{"cancelState": 3, "errorMssg": "No se puede"}], False, ["booked"], "AimHarder dice: «No se puede»"),
         ([{}], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
-        ([CUT_BEFORE], False, ["booked"], "AimHarder no responde"),
-        ([DOWN], False, ["booked"], "AimHarder no responde"),
-        ([[]], False, ["booked"], "AimHarder no responde"),
+        ([{"cancelState": 1}], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
+        ([CUT_BEFORE], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
+        ([CUT_AFTER], False, [], "Hemos cancelado tu clase en AimHarder"),
+        ([DOWN], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
+        ([[]], False, ["booked"], "AimHarder no ha cancelado la clase, así que sigues"),
     ],
-    ids=["on time", "late", "late and accepted", "rejected", "empty", "cut", "down", "a list"],
+    ids=[
+        "on time",
+        "late",
+        "late and accepted",
+        "rejected",
+        "empty",
+        "said but not done",
+        "cut before",
+        "cut after",
+        "down",
+        "a list",
+    ],
 )
 @pytest.mark.parametrize("state", ["booked", "waitlisted"])
 def test_cancelling_a_place(world, state, answers, accepts, left, text):

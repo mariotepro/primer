@@ -28,8 +28,7 @@ WAITLISTED = 0
 FULL = -1
 TOO_EARLY = -4
 
-# cancelState values, also from the website.
-CANCELLED = 1
+# cancelState value, also from the website. The others are not relied on: the schedule tells if the place is gone.
 TOO_LATE = 2
 
 # Checked in every class, so that the rest of the app can rely on them.

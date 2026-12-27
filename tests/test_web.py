@@ -796,14 +796,32 @@ def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_remo
     assert store.user_requests(1, since=NOW) == []
 
 
+BOOKED_WOD = box_class(WOD_ID, "19", "WOD", book_state=1)
+FREE_WOD = box_class(WOD_ID, "19", "WOD")
+
+
 @pytest.fixture
 def box():
     """Session of the user in AimHarder, where they have a place in the class of Monday."""
     with patch("web.open_session") as open_session:
         session = open_session.return_value
-        session.classes.return_value = [box_class(WOD_ID, "19", "WOD", book_state=1)]
-        session.cancel.return_value = {"cancelState": 1}
-        yield open_session
+        session.classes.return_value = [BOOKED_WOD]
+        session.cancel.side_effect = cancels(session)
+        with patch("web.time.sleep"):
+            yield open_session
+
+
+def cancels(session, *first):
+    """Answer some things first and then cancel, so that the place is no longer in the schedule."""
+    answers = list(first)
+
+    def cancel(*_, **__):
+        if answers:
+            return answers.pop(0)
+        session.classes.return_value = [FREE_WOD]
+        return {"cancelState": 1}
+
+    return cancel
 
 
 def booked(app, store):
@@ -817,6 +835,7 @@ def booked(app, store):
 def test_a_user_cannot_cancel_too_many_times(app, store, box):
     # Data
     client = booked(app, store)
+    box.return_value.cancel.side_effect = None
     box.return_value.cancel.return_value = {"cancelState": 3}
     for _ in range(MAX_CANCELS):
         client.post(CANCEL)
@@ -859,7 +878,7 @@ def test_a_late_cancellation_is_only_made_if_the_loss_is_accepted(app, store, bo
     client = booked(app, store)
 
     # Mock methods
-    box.return_value.cancel.side_effect = [{"cancelState": 2, "limitMssg": message}, {"cancelState": 1}]
+    box.return_value.cancel.side_effect = cancels(box.return_value, {"cancelState": 2, "limitMssg": message})
 
     # Invoke method
     warning = client.post(CANCEL)
@@ -879,6 +898,8 @@ def test_a_late_cancellation_is_only_made_if_the_loss_is_accepted(app, store, bo
     [
         ({"cancelState": 3, "errorMssg": "No se puede"}, "AimHarder dice: «No se puede»"),
         ({}, "AimHarder no ha cancelado la clase, así que sigues teniendo tu plaza"),
+        # It says that it is done, but the place is still there.
+        ({"cancelState": 1}, "AimHarder no ha cancelado la clase, así que sigues teniendo tu plaza"),
     ],
 )
 def test_a_rejected_cancellation_keeps_the_place(app, store, box, answer, shown):
@@ -886,7 +907,7 @@ def test_a_rejected_cancellation_keeps_the_place(app, store, box, answer, shown)
     client = booked(app, store)
 
     # Mock methods
-    box.return_value.cancel.return_value = answer
+    box.return_value.cancel.side_effect = [answer]
 
     # Invoke method
     page = client.post(CANCEL, follow_redirects=True)
@@ -936,6 +957,56 @@ def test_a_place_already_lost_in_aimharder_is_not_cancelled(app, store, watcher,
     assert store.user_requests(1, since=NOW) == []
 
 
+@pytest.mark.parametrize("after", [requests.ConnectionError(), SessionExpired(), []])
+def test_a_cancellation_that_cannot_be_confirmed_keeps_the_place(app, store, watcher, box, after):
+    # Data
+    client = booked(app, store)
+    watcher.wake.clear()
+
+    # Mock methods
+    box.return_value.classes.side_effect = [[BOOKED_WOD], after, after, after]
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert "No sabemos si AimHarder ha cancelado la clase" in page.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == ["booked"]
+    assert watcher.wake.is_set()
+
+
+@pytest.mark.parametrize(
+    ("classes", "left"), [([BOOKED_WOD, FREE_WOD], []), ([BOOKED_WOD] * 3, ["booked"])], ids=["it was", "it was not"]
+)
+def test_a_lost_answer_is_settled_by_looking_at_the_place(app, store, box, classes, left):
+    # Data
+    client = booked(app, store)
+
+    # Mock methods
+    box.return_value.cancel.side_effect = requests.Timeout()
+    box.return_value.classes.side_effect = [[BOOKED_WOD], *([c] for c in classes)]
+
+    # Invoke method
+    page = client.post(CANCEL, follow_redirects=True)
+
+    # Asserts
+    assert ("AimHarder no ha cancelado la clase" if left else "Hemos cancelado tu clase en AimHarder") in page.text
+    assert [r["status"] for r in store.user_requests(1, since=NOW)] == left
+
+
+def test_a_booking_number_is_enough_to_cancel(app, store, box):
+    # Data
+    client = booked(app, store)
+    box.return_value.classes.return_value = [{**BOOKED_WOD, "bookState": None}]
+
+    # Invoke method
+    client.post(CANCEL)
+
+    # Asserts
+    box.return_value.cancel.assert_called_once_with(BOOKING_ID, accept_loss=False)
+    assert store.user_requests(1, since=NOW) == []
+
+
 def test_a_place_changed_for_another_tells_which_one_is_left(app, store, box):
     # Data
     client = booked(app, store)
@@ -951,12 +1022,13 @@ def test_a_place_changed_for_another_tells_which_one_is_left(app, store, box):
     assert "Ese día todavía tienes a tu nombre OPEN a las 10:00" in page.text
 
 
-def test_a_place_is_kept_if_aimharder_does_not_show_its_class(app, store, box):
+@pytest.mark.parametrize("classes", [[], [{**BOOKED_WOD, "idres": None}]], ids=["no class", "no number"])
+def test_a_place_is_kept_if_aimharder_does_not_show_its_booking(app, store, box, classes):
     # Data
     client = booked(app, store)
 
     # Mock methods
-    box.return_value.classes.return_value = []
+    box.return_value.classes.return_value = classes
 
     # Invoke method
     page = client.post(CANCEL, follow_redirects=True)

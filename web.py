@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import sqlite3
+import time
 import zlib
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -34,7 +35,7 @@ from flask_wtf.csrf import CSRFError
 from itsdangerous import BadSignature
 from werkzeug.wrappers import Response
 
-from aimharder import CANCELLED, TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
+from aimharder import TOO_LATE, AimHarder, LoginError, SessionExpired, quote, start_time
 from booker import OPENS_BEFORE, Booker, box_now, recorder
 from booker import sign_in as open_session
 from limits import WINDOW_MINUTES, Limiter
@@ -44,7 +45,7 @@ from weekly import missing_days, plan_fixed, typical_classes
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.1"
+VERSION = "2.0.1"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -58,6 +59,11 @@ MAX_SIGN_INS = 10
 MAX_SIGN_INS_BY_ADDRESS = 30
 MAX_ASKS = 100
 MAX_CANCELS = 30
+# After cancelling, the place is looked for in AimHarder, which may take a moment to remove it.
+CONFIRM_ATTEMPTS = 3
+CONFIRM_SECONDS = 1
+# AimHarder has not answered, or its answer is not valid.
+NO_ANSWER = (requests.RequestException, ConnectionError, SessionExpired)
 # Two a day in all the days of the schedule.
 MAX_PENDING = 30
 # Two a day, too.
@@ -119,6 +125,9 @@ NOT_CANCELLED = {
     WAITLISTED: "AimHarder no ha cancelado la clase, así que sigues en la lista de espera. "
     "Vuelve a probar o cancela en AimHarder.",
 }
+NOT_CONFIRMED = (
+    "No sabemos si AimHarder ha cancelado la clase, así que sigue en tus clases. Entra en AimHarder para comprobarlo."
+)
 ALREADY_GONE = (
     "AimHarder ya no tenía esta clase a tu nombre, así que no había nada que cancelar. La hemos quitado de tus clases."
 )
@@ -735,7 +744,7 @@ def cancel_place(request_id: int) -> str | Response:
     store, watcher = current_app.config["STORE"], current_app.config["WATCHER"]
     try:
         with waiting_for_aimharder():
-            answer, others = give_up(place, "accept_loss" in request.form)
+            answer, gone, others = give_up(place, "accept_loss" in request.form)
     except LoginError:
         LOGGER.warning("User %s could not cancel: their password was rejected", g.user["id"])
         LOGGER.debug(STACK_TRACE, exc_info=True)
@@ -749,35 +758,73 @@ def cancel_place(request_id: int) -> str | Response:
         if others:
             flash(STILL_YOURS.format(" y ".join(others)))
         return go_back()
-    state = answer.get("cancelState")
-    LOGGER.info("Request %s: cancelState %s", request_id, state)
-    if state == TOO_LATE:
+    if answer.get("cancelState") == TOO_LATE:
         return ask_to_cancel(place, quote(answer.get("limitMssg")) or LATE[place["status"]])
-    if state == CANCELLED:
+    # The watcher may have read the place just before, so it has to look again.
+    watcher.check_soon([g.user["username"]])
+    message = quote(answer.get("errorMssg"))
+    if gone:
         store.delete_cancelled(g.user["id"], request_id)
-        # The watcher may have read the place just before, so it has to look again.
-        watcher.check_soon([g.user["username"]])
         flash("Hemos cancelado tu clase en AimHarder.")
+    elif gone is None and not message:
+        flash(NOT_CONFIRMED)
     else:
-        flash(quote(answer.get("errorMssg")) or NOT_CANCELLED[place["status"]])
+        flash(message or NOT_CANCELLED[place["status"]])
     return go_back()
 
 
-def give_up(place: dict, accept_loss: bool) -> tuple[dict | None, list[str]]:
-    """Cancel a place and return what AimHarder answers, or None and the other classes of that day if it is gone."""
+def give_up(place: dict, accept_loss: bool) -> tuple[dict | None, bool | None, list[str]]:
+    """Cancel a place and return what AimHarder answers and whether the place is gone, or None if it is not known.
+
+    If there was nothing to cancel there is no answer, and the other classes of that day are returned too.
+    """
     client = open_session(current_app.config["STORE"], g.user["username"], g.user["password"])
     # The place may have changed since it was read, and AimHarder needs its own number of the booking.
     day = place["starts_at"].date()
     classes = client.classes(day)
     item = next((c for c in classes if c["id"] == place["class_id"]), None)
-    if item is None:
+    booking_id = item and item.get("idres")
+    if item is None or (booking_id is None and has_place(item)):
         # It is more likely a failed answer than a lost place.
-        raise ConnectionError("AimHarder no ha enseñado la clase")
+        raise ConnectionError("AimHarder no ha enseñado la clase o el número de la reserva")
     LOGGER.info("Request %s: bookState %s before cancelling", place["id"], item["bookState"])
-    if has_place(item):
-        return client.cancel(item["idres"], accept_loss=accept_loss), []
+    # With a booking number it is always tried, whatever the status says.
+    if booking_id is not None:
+        answer = send_cancellation(client, booking_id, accept_loss)
+        LOGGER.info("Request %s: cancelState %s", place["id"], answer.get("cancelState"))
+        return answer, answer.get("cancelState") != TOO_LATE and is_gone(client, place), []
     kept = [(start_time(c, day), c["className"]) for c in classes if has_place(c)]
-    return None, [f"{name} a las {starts_at:%H:%M}" for starts_at, name in sorted(kept) if starts_at > box_now()]
+    return None, True, [f"{name} a las {starts_at:%H:%M}" for starts_at, name in sorted(kept) if starts_at > box_now()]
+
+
+def send_cancellation(client: AimHarder, booking_id: int, accept_loss: bool) -> dict:
+    """Cancel a booking and return the answer, which is empty if it is lost: it may have been cancelled or not."""
+    try:
+        return client.cancel(booking_id, accept_loss=accept_loss)
+    except NO_ANSWER as error:
+        LOGGER.warning("The answer to a cancellation was lost: %s", type(error).__name__)
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+        return {}
+
+
+def is_gone(client: AimHarder, place: dict) -> bool | None:
+    """Look in AimHarder whether a place is really gone, or return None if it cannot be known."""
+    gone = None
+    for attempt in range(CONFIRM_ATTEMPTS):
+        if attempt:
+            time.sleep(CONFIRM_SECONDS)
+        try:
+            classes = client.classes(place["starts_at"].date())
+        except NO_ANSWER as error:
+            LOGGER.warning("Could not confirm a cancellation: %s", type(error).__name__)
+            LOGGER.debug(STACK_TRACE, exc_info=True)
+            return None
+        item = next((c for c in classes if c["id"] == place["class_id"]), None)
+        gone = None if item is None else not has_place(item)
+        if gone:
+            break
+    LOGGER.info("Request %s: gone after cancelling: %s", place["id"], gone)
+    return gone
 
 
 @panel.get("/")
