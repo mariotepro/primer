@@ -53,7 +53,7 @@ from store import (
     Slot,
     Store,
 )
-from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, Watcher, has_place
+from watcher import CHANGED, DAYS_AHEAD, GONE, GONE_WAITING, LOST, LOST_WAITING, Watcher, has_place
 from weekly import missing_days, plan_fixed, typical_classes
 
 WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
@@ -169,7 +169,12 @@ TOO_MANY_FIXED = f"Ya tienes {MAX_FIXED} clases fijas, que es el máximo. Quita 
 WRONG_SIGN_IN = "El correo o la contraseña no son correctos. Revísalos y vuelve a probar."
 CANNOT_SIGN_IN = "No podemos usar tu contraseña guardada. Cierra la sesión y vuelve a entrar."
 # Titles of the notice when all its classes were lost for the same reason.
-LOST_TITLES = {LOST: "Has perdido tu plaza en", LOST_WAITING: "Has perdido tu sitio en la lista de espera de"}
+LOST_TITLES = {
+    LOST: "Has perdido tu plaza en",
+    LOST_WAITING: "Has perdido tu sitio en la lista de espera de",
+    GONE: "Se ha cancelado tu reserva de",
+    GONE_WAITING: "Ya no estás en la lista de espera de",
+}
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -980,7 +985,7 @@ def failures_title(reasons: set[str]) -> str:
     if len(reasons) == 1 and reasons <= LOST_TITLES.keys():
         return LOST_TITLES[min(reasons)]
     # Some of them had a place, so it would not be true that they could not be booked.
-    return "No tienes plaza en" if reasons & {LOST, LOST_WAITING, CHANGED} else "No hemos podido reservar"
+    return "No tienes plaza en" if reasons & {*LOST_TITLES, CHANGED} else "No hemos podido reservar"
 
 
 def own_place(request_id: int) -> dict | None:

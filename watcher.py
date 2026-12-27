@@ -27,6 +27,13 @@ SCHEDULE_FIELDS = ("id", "timeid", "time", "className", "boxName", "ocupation", 
 CHANGED = "El box ha anulado la clase o la ha cambiado de hora. Mira el horario"
 LOST = "Tenías plaza, pero ya no aparece en AimHarder. Si la quieres, pulsa «Reintentar»"
 LOST_WAITING = "Estabas en la lista de espera, pero ya no apareces en AimHarder. Si la quieres, pulsa «Reintentar»"
+GONE = (
+    "Tu reserva se ha cancelado en AimHarder, pero no podemos saber si has sido tú o el box. Compruébalo en AimHarder"
+)
+GONE_WAITING = (
+    "Ya no estás en la lista de espera en AimHarder, pero no podemos saber si has sido tú o el box. "
+    "Compruébalo en AimHarder"
+)
 
 LOGGER = logging.getLogger(__name__)
 STACK_TRACE = "Stack trace"
@@ -169,21 +176,29 @@ class Watcher:
                 self._check_place(username, request, found)
 
     def _check_place(self, username: str, request: UserRequest, found: dict[tuple[int, datetime], dict]) -> None:
-        """Record that a place has been lost, if it has."""
+        """Tell the user that a place has been lost, if it has."""
         item = found.get((request.class_id, request.starts_at))
         if item and has_place(item):
             return
         LOGGER.info("Request %s: the place is lost", request.id)
         note(self.store, username, FROM_PRIMER, "place lost", {"starts_at": request.starts_at, "shown": item})
-        cancelled = item is not None and item["cancelledId"] is not None
-        if not cancelled and (request.imported or is_free(item)):
-            # The user left the class in AimHarder, or it is now recorded at another time.
-            self.store.forget_place(request)
-            return
-        day = request.starts_at.date()
-        moved = item is None and any(key[0] == request.class_id and key[1].date() == day for key in found)
-        lost = LOST_WAITING if request.status == WAITLISTED else LOST
-        self.store.change_status(request, FAILED, CHANGED if cancelled or moved else lost)
+        waiting = request.status == WAITLISTED
+        if item is None:
+            slot = (request.class_id, request.starts_at.date())
+            moved = [c for (class_id, starts_at), c in found.items() if (class_id, starts_at.date()) == slot]
+            if request.imported and any(has_place(c) for c in moved):
+                # The place is already recorded at its new time.
+                self.store.forget_place(request)
+                return
+            changed = bool(moved)
+        else:
+            changed = item["cancelledId"] is not None
+        if changed:
+            self.store.change_status(request, FAILED, CHANGED)
+        elif is_free(item):
+            self.store.drop_place(request, GONE_WAITING if waiting else GONE)
+        else:
+            self.store.change_status(request, FAILED, LOST_WAITING if waiting else LOST)
 
     def _drop_changed(self, classes_by_day: dict[date, list[dict]], pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""
