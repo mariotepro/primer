@@ -124,6 +124,8 @@ NEW_COLUMNS = {
     # Until when the cookies from before version 1.18, which had no session here, are valid. Later, this can go.
     ("users", "old_cookies_until"): "ALTER TABLE users ADD COLUMN old_cookies_until TEXT DEFAULT '2027-02-01'",
     ("requests", "unseen"): "ALTER TABLE requests ADD COLUMN unseen INTEGER NOT NULL DEFAULT 0",
+    # The class is out of the user's list, and only stays here until they know why.
+    ("requests", "dropped"): "ALTER TABLE requests ADD COLUMN dropped INTEGER NOT NULL DEFAULT 0",
 }
 
 
@@ -385,7 +387,8 @@ class Store:
         with self._transaction() as db:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0, unseen = 0",
+                "ON CONFLICT DO UPDATE SET status = 'pending', detail = '', retry_at = NULL, imported = 0, unseen = 0, "
+                "dropped = 0",
                 (user_id, class_id, class_name, starts_at.isoformat()),
             )
 
@@ -446,22 +449,35 @@ class Store:
             db.execute(
                 "INSERT INTO requests (user_id, class_id, class_name, starts_at, status, imported) "
                 "SELECT id, ?, ?, ?, ?, 1 FROM users WHERE username = ? "
-                "ON CONFLICT DO UPDATE SET status = excluded.status, detail = '', retry_at = NULL, unseen = 0 "
+                "ON CONFLICT DO UPDATE SET status = excluded.status, detail = '', retry_at = NULL, unseen = 0, "
+                "dropped = 0 "
                 "WHERE status != excluded.status",
                 (class_id, class_name, starts_at.isoformat(), status, username),
             )
 
     def forget_place(self, request: UserRequest) -> None:
-        """Delete an imported place, unless the user has asked for the class here since it was read."""
+        """Delete a place that the user no longer has, unless they have asked for the class here since it was read."""
         with self._transaction() as db:
-            db.execute("DELETE FROM requests WHERE id = ? AND user_id = ? AND imported", (request.id, request.user_id))
+            db.execute(
+                "DELETE FROM requests WHERE id = ? AND user_id = ? AND status = ?",
+                (request.id, request.user_id, request.status),
+            )
+
+    def drop_place(self, request: UserRequest, detail: str) -> None:
+        """Take a lost place out of the user's list, and tell them, unless its status has changed since it was read."""
+        with self._transaction() as db:
+            db.execute(
+                "UPDATE requests SET status = ?, detail = ?, unseen = 1, dropped = 1 "
+                "WHERE id = ? AND user_id = ? AND status = ?",
+                (FAILED, detail, request.id, request.user_id, request.status),
+            )
 
     def user_requests(self, user_id: int, since: datetime) -> list[dict]:
         """Return the user's requests for classes starting from a given moment."""
         with self._transaction() as db:
             rows = db.execute(
                 "SELECT id, class_id, class_name, starts_at, status, detail, retry_at FROM requests "
-                "WHERE user_id = ? AND starts_at >= ? ORDER BY starts_at",
+                "WHERE user_id = ? AND starts_at >= ? AND NOT dropped ORDER BY starts_at",
                 (user_id, since.isoformat()),
             ).fetchall()
         return [with_dates(dict(row)) for row in rows]
@@ -477,11 +493,11 @@ class Store:
         return [with_dates(dict(row)) for row in rows]
 
     def mark_seen(self, user_id: int, request_ids: list[int]) -> None:
-        """Record that the user has read why they did not get these classes."""
+        """Record that the user has read why they did not get these classes, and forget the dropped ones."""
+        read = [(id_, user_id) for id_ in request_ids]
         with self._transaction() as db:
-            db.executemany(
-                "UPDATE requests SET unseen = 0 WHERE id = ? AND user_id = ?", [(id_, user_id) for id_ in request_ids]
-            )
+            db.executemany("DELETE FROM requests WHERE id = ? AND user_id = ? AND dropped", read)
+            db.executemany("UPDATE requests SET unseen = 0 WHERE id = ? AND user_id = ?", read)
 
     def remove_request(self, user_id: int, request_id: int) -> None:
         """Delete a request, only if it belongs to the user and has no place in AimHarder."""

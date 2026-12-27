@@ -8,7 +8,18 @@ import requests
 
 from aimharder import LoginError, SessionExpired
 from conftest import ADMIN, box_class, set_status
-from watcher import CHANGED, DAYS_AHEAD, LOST, LOST_WAITING, REFRESH_EVERY, SETTLE_SECONDS, Watcher, next_turn
+from watcher import (
+    CHANGED,
+    DAYS_AHEAD,
+    GONE,
+    GONE_WAITING,
+    LOST,
+    LOST_WAITING,
+    REFRESH_EVERY,
+    SETTLE_SECONDS,
+    Watcher,
+    next_turn,
+)
 
 NOW = datetime(2027, 1, 4, 12, 0)
 STARTS = datetime(2027, 1, 7, 19, 0)
@@ -307,8 +318,9 @@ def test_blocked_users_are_not_signed_in(store, aimharder):
     [
         ("booked", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
         ("waitlisted", box_class(WOD_ID, "19", WOD, book_state=1), ("booked", "")),
-        ("booked", box_class(WOD_ID, "19", WOD), ("failed", LOST)),
-        ("waitlisted", box_class(WOD_ID, "19", WOD), ("failed", LOST_WAITING)),
+        # There is no place, but there is still a booking number, so it is not known to be cancelled.
+        ("booked", {**box_class(WOD_ID, "19", WOD), "idres": 77}, ("failed", LOST)),
+        ("waitlisted", {**box_class(WOD_ID, "19", WOD), "idres": 77}, ("failed", LOST_WAITING)),
         ("booked", box_class(WOD_ID, "19", WOD, cancelled_id=5, book_state=1), ("failed", CHANGED)),
         ("booked", box_class(99, "19", "CORE"), ("failed", LOST)),
         ("booked", box_class(WOD_ID, "20", WOD), ("failed", CHANGED)),
@@ -328,6 +340,46 @@ def test_bookings_follow_aimharder(store, aimharder, before, item, after):
     assert result(store, user_id) == after
 
 
+@pytest.mark.parametrize(("status", "told"), [("booked", GONE), ("waitlisted", GONE_WAITING)])
+def test_a_place_cancelled_in_aimharder_is_dropped_and_told(store, aimharder, status, told):
+    # Data
+    user_id = ask(store, status=status)
+
+    # Mock methods
+    aimharder.return_value.classes.side_effect = only_on_day(box_class(WOD_ID, "19", WOD))
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    assert store.user_requests(user_id, since=NOW) == []
+    assert [f["detail"] for f in store.unseen_failures(user_id)] == [told]
+
+
+@pytest.mark.parametrize(
+    ("item", "after"),
+    [
+        (box_class(WOD_ID, "20", WOD), ("failed", CHANGED)),
+        (box_class(99, "19", "CORE"), ("failed", LOST)),
+    ],
+    ids=["moved without the place", "missing"],
+)
+def test_an_imported_place_that_is_lost_is_told(store, aimharder, item, after):
+    # Data
+    user_id = store.save_user(ANA, "buena")
+    store.record_place(ANA, WOD_ID, WOD, STARTS, "booked")
+
+    # Mock methods
+    aimharder.return_value.classes.side_effect = only_on_day(item)
+
+    # Invoke method
+    Watcher(store).refresh()
+
+    # Asserts
+    assert result(store, user_id) == after
+    assert [f["detail"] for f in store.unseen_failures(user_id)] == [after[1]]
+
+
 def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     # Data
     user_id = ask(store, status="booked")
@@ -344,8 +396,9 @@ def test_bookings_of_several_days_are_checked_on_their_day(store, aimharder):
     Watcher(store).refresh()
 
     # Asserts
-    statuses = [r["status"] for r in store.user_requests(user_id, since=NOW)]
-    assert statuses == ["booked", "failed"]
+    # The place of the other day has been cancelled in AimHarder.
+    left = [(r["starts_at"], r["status"]) for r in store.user_requests(user_id, since=NOW)]
+    assert left == [(STARTS, "booked")]
 
 
 def test_an_empty_answer_does_not_drop_the_booking(store, aimharder):
@@ -390,7 +443,7 @@ def test_a_lost_place_is_told_to_the_user(store, aimharder):
     user_id = ask(store, status="booked")
 
     # Mock methods
-    aimharder.return_value.classes.side_effect = only_on_day(box_class(WOD_ID, "19", WOD))
+    aimharder.return_value.classes.side_effect = only_on_day(box_class(99, "19", "CORE"))
 
     # Invoke method
     Watcher(store).refresh()

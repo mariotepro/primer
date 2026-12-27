@@ -85,20 +85,22 @@ stateDiagram-v2
     P --> E: la clase está llena
     P --> N: AimHarder la rechaza, se anula o cambia de hora
     E --> R: se libera un sitio
-    R --> N: se pierde la plaza
-    E --> N: se pierde el sitio en la espera
+    R --> N: el box anula o mueve la clase, o no está claro
+    E --> N: el box anula o mueve la clase, o no está claro
     N --> P: Reintentar
     P --> [*]: Quitar
     N --> [*]: Quitar
-    R --> [*]: Cancelar
-    E --> [*]: Cancelar
+    R --> [*]: Cancelar, aquí o en AimHarder
+    E --> [*]: Cancelar, aquí o en AimHarder
 ```
 
 Al cancelar, Prímer vuelve a leer la clase en AimHarder, hasta 3 veces, y solo la da por cancelada si la plaza ya no está. Vale también si se pierde la respuesta a la cancelación. Si la plaza sigue ahí o no se puede leer, la clase se queda en la lista y se avisa.
 
 Si al cancelar AimHarder ya no tiene la plaza, la petición se borra en lugar de quedar como «No reservada». Si AimHarder da un estado desconocido pero hay número de reserva, la plaza se conserva y se puede cancelar.
 
-Si una plaza que se consiguió fuera de Prímer desaparece de AimHarder, se quita de la lista sin avisar, porque lo normal es que la haya dejado el propio usuario.
+Si AimHarder enseña una clase sin la reserva que tenía el usuario, se quita también de Prímer, la haya reservado Prímer o no. No se puede saber si la ha cancelado él o el box, así que siempre se le avisa para que lo compruebe. Prímer lo ve en la siguiente lectura y no vuelve a pedir esa fecha, aunque la clase sea fija.
+
+Queda como «No reservada», también con aviso, si el box anula la clase o la cambia de hora, si la clase deja de salir en el horario o si el estado de la reserva no está claro.
 
 ## Qué hace el vigilante
 
@@ -111,7 +113,9 @@ flowchart TD
     E --> F["Guarda el horario de ese usuario"]
     F --> G["Apunta las plazas nuevas de ese usuario"]
     G --> H{"¿Falta alguna que tenía?"}
-    H -->|Sí| I["Pasa a no reservada y se le avisa"]
+    H -->|"Sí, está cancelada"| M["Se quita de su lista y se le avisa"]
+    M --> K
+    H -->|"Sí, por otro motivo"| I["Pasa a no reservada y se le avisa"]
     H -->|No| K["Le avisa de sus clases programadas<br>que se han anulado o han cambiado de hora"]
     I --> K
     K --> L["Programa los días nuevos<br>de sus clases fijas"]
@@ -268,7 +272,7 @@ Una página caducada o de otra sesión se rechaza antes de saber de quién es, a
 | Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |
 | Usuario | Reintentar o quitar una clase | Vuelve a la cola, o se borra | |
 | Usuario | Cancelar una plaza | Se le pregunta, se cancela en AimHarder y se comprueba que la plaza ha desaparecido | Si es tarde, se le avisa de que pierde la clase y decide. Si falla o no se puede comprobar, la clase sigue en su lista y se le dice. Si AimHarder ya no la tenía a su nombre, se quita de sus clases y se le dice qué otras le quedan ese día |
-| Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | |
+| Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | Si la reserva se ha cancelado en AimHarder, se le dice que no se sabe si ha sido él o el box |
 | Usuario | Usar varias cuentas en el mismo móvil | Cambia de una a otra desde su perfil | Una página abierta con la cuenta anterior no actúa sobre la nueva |
 | Usuario | Cerrar la sesión de un dispositivo perdido | Desde su perfil, cierra todas menos la que usa | |
 | Usuario | Cambiar su nombre o borrar su cuenta | Se guarda, o se borran sus datos. Sus plazas de AimHarder no se cancelan | |

@@ -156,6 +156,42 @@ def test_failures_are_unseen_until_the_user_reads_them_or_asks_again(store):
     assert store.unseen_failures(luis) == []
 
 
+@pytest.mark.parametrize(("again", "listed"), [(False, []), (True, [PENDING])], ids=["read", "asked again"])
+def test_a_dropped_place_is_only_kept_until_the_user_knows(store, again, listed):
+    # Data
+    ana, luis = store.save_user("ana", PASSWORD), store.save_user("luis", PASSWORD)
+    store.record_place("ana", CLASS_ID, CLASS_NAME, STARTS, BOOKED)
+    [place] = store.active_requests(since=STARTS)
+
+    # Invoke method
+    store.drop_place(place, "motivo")
+    store.mark_seen(luis, [place.id])
+    told = [f["detail"] for f in store.unseen_failures(ana)]
+    hidden = store.user_requests(ana, since=STARTS)
+    if again:
+        store.add_request(ana, CLASS_ID, CLASS_NAME, STARTS)
+    store.mark_seen(ana, [place.id])
+
+    # Asserts
+    assert (told, hidden) == (["motivo"], [])
+    assert store.unseen_failures(ana) == []
+    assert [r["status"] for r in store.user_requests(ana, since=STARTS)] == listed
+
+
+def test_a_dropped_place_that_comes_back_is_listed_again(store):
+    # Data
+    ana = store.save_user("ana", PASSWORD)
+    store.record_place("ana", CLASS_ID, CLASS_NAME, STARTS, BOOKED)
+    store.drop_place(store.active_requests(since=STARTS)[0], "motivo")
+
+    # Invoke method
+    store.record_place("ana", CLASS_ID, CLASS_NAME, STARTS, BOOKED)
+
+    # Asserts
+    assert store.unseen_failures(ana) == []
+    assert [r["status"] for r in store.user_requests(ana, since=STARTS)] == [BOOKED]
+
+
 def test_equal_answers_are_counted_and_deleted_with_the_user(store):
     # Data
     user_id = store.save_user("ana", PASSWORD)

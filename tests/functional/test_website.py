@@ -1,5 +1,6 @@
 """Use cases of the website that are not booking, each through every way it can end."""
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
@@ -404,7 +405,7 @@ def test_a_place_that_changes_in_aimharder_is_told_once(world, change):
     [ana] = world.open_with(ANA)
     ana.wait_for("booked")
     if change == "lost":
-        world.box.places[PLACE].clear()
+        world.box.hidden[ANA].add(WOD)
     else:
         world.box.changes[PLACE] = {"cancelledId": 5} if change == "cancelled" else {"timeid": "0830_60"}
 
@@ -419,6 +420,29 @@ def test_a_place_that_changes_in_aimharder_is_told_once(world, change):
     assert ana.failures() == ""
 
 
+@pytest.mark.parametrize("capacity", [0, 1], ids=["waiting list", "booked"])
+def test_a_class_booked_here_and_cancelled_in_aimharder_is_dropped_and_told(world, capacity):
+    # Data
+    world.box.capacity = capacity
+    [ana] = world.open_with(ANA)
+    ana.wait_for("booked" if capacity else "waitlisted")
+
+    # Invoke method
+    world.box.places[PLACE].clear()
+    ana.sign_in(ANA)
+    told = wait_until(ana.failures, "it is told")
+    number = re.search(r'name="request_id" value="(\d+)"', ana.get("/").text)[1]
+    listed = ana.statuses()
+    ana.post("/avisos", request_id=number)
+
+    # Asserts
+    assert ("Se ha cancelado tu reserva de" if capacity else "Ya no estás en la lista de espera de") in told
+    assert "no podemos saber si has sido tú o el box" in told
+    assert listed == []
+    assert ana.failures() == ""
+    assert world.box.count(ANA, "book") == 1
+
+
 def test_a_place_got_outside_appears_and_disappears(world):
     # Data
     world.box.places[PLACE][ANA] = BOOKED
@@ -428,9 +452,15 @@ def test_a_place_got_outside_appears_and_disappears(world):
     # Invoke method
     world.box.places[PLACE].clear()
     ana.sign_in(ANA)
+    told = wait_until(ana.failures, "it is told")
+    number = re.search(r'name="request_id" value="(\d+)"', ana.get("/").text)[1]
+    listed = ana.statuses()
+    ana.post("/avisos", request_id=number)
 
     # Asserts
-    ana.wait_for()
+    assert "Se ha cancelado tu reserva de" in told
+    assert "no podemos saber si has sido tú o el box" in told
+    assert listed == []
     assert ana.failures() == ""
 
 

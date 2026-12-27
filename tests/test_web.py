@@ -16,7 +16,7 @@ from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
 from conftest import ADMIN, BOOKING_ID, box_class, set_status
 from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED, Slot
-from watcher import CHANGED, LOST, LOST_WAITING, Watcher
+from watcher import CHANGED, GONE, GONE_WAITING, LOST, LOST_WAITING, Watcher
 from web import (
     COOKIE,
     LATE,
@@ -674,7 +674,10 @@ def test_failures_are_shown_on_every_page_until_the_user_knows_them(app, store):
         ({"Otro motivo"}, "No hemos podido reservar"),
         ({LOST}, "Has perdido tu plaza en"),
         ({LOST_WAITING}, "Has perdido tu sitio en la lista de espera de"),
+        ({GONE}, "Se ha cancelado tu reserva de"),
+        ({GONE_WAITING}, "Ya no estás en la lista de espera de"),
         ({CHANGED}, "No tienes plaza en"),
+        ({GONE, "Otro motivo"}, "No tienes plaza en"),
         ({LOST, "Otro motivo"}, "No tienes plaza en"),
     ],
 )
