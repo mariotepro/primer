@@ -14,7 +14,16 @@ from booker import JUST_ASKED, PENALTY_NOTICE, Booker, notify
 from conftest import ADMIN, box_class
 from push import signer
 from store import BOOKED, FAILED, WAITLISTED, Slot
-from watcher import GONE_NOTICE, GONE_WAITING_NOTICE, JUST_CANCELLED, OUTAGE_NOTICE, OUTAGE_TURNS, REJECTED_NOTICE, TELL_MISSING_BEFORE, Watcher
+from watcher import (
+    GONE_NOTICE,
+    GONE_WAITING_NOTICE,
+    JUST_CANCELLED,
+    OUTAGE_NOTICE,
+    OUTAGE_TURNS,
+    REJECTED_NOTICE,
+    TELL_MISSING_BEFORE,
+    Watcher,
+)
 
 NOW = datetime(2027, 1, 4, 12, 0)
 STARTS = datetime(2027, 1, 7, 19, 0)

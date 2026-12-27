@@ -5,7 +5,7 @@ from datetime import timedelta
 import pytest
 from fake_aimharder import BOOKED, CUT_AFTER, DOWN, WAITLISTED, WOD
 from fake_push import HANG
-from world import ADMIN, ANA, LUIS, OPENS, PASSWORD, STARTS, Browser, wait_until
+from world import ADMIN, ANA, LUIS, OPENS, STARTS, Browser, wait_until
 
 DAY = "20270107"
 PLACE = (WOD, DAY)
