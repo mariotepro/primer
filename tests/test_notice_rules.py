@@ -120,7 +120,7 @@ def test_a_notice_that_cannot_be_saved_changes_nothing(store, told):
         Booker(store, Mock())._finish(request, BOOKED)
 
     # Asserts
-    assert store.user_requests(request.id + 1, since=NOW)[0]["status"] == BOOKED
+    assert store.user_requests(store.user(ANA)["id"], since=NOW)[0]["status"] == BOOKED
     assert told() == []
 
 

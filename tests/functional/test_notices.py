@@ -25,7 +25,7 @@ CHANGED_NOTICE = ("Revisa tu clase", f"{WOD_THURSDAY} Entra en Prímer para ver 
 
 def wait_for(device, *notices):
     """Wait until a phone has shown exactly these notices."""
-    wait_until(lambda: device.notices() == list(notices), f"the notices are {notices}, not {device.notices()}")
+    wait_until(lambda: device.notices() == list(notices), f"the notices are {notices}")
 
 
 def ready(world, username=ANA):
