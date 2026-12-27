@@ -34,6 +34,20 @@ REJECTION_WAIT = timedelta(seconds=10)
 # More than the classes of three days, so that those that keep failing never leave another one without its turn.
 MAX_PARALLEL_CLASSES = 200
 
+WEEKDAYS = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")
+# What happens just after pressing a button is seen on the screen, so it needs no notice.
+JUST_ASKED = timedelta(minutes=1)
+# Title and text of the notice of each result.
+RESULT_NOTICES = {
+    BOOKED: ("Clase reservada", ""),
+    WAITLISTED: ("Estás en la lista de espera", "La clase estaba llena."),
+    FAILED: ("No hemos podido reservar", "Entra en Prímer para ver el motivo."),
+}
+PENALTY_NOTICE = (
+    "Tienes una penalización en AimHarder",
+    "No podemos reservar tus clases hasta que acabe. Entra en Prímer para verlas.",
+)
+
 RESULTS = {aimharder.BOOKED: BOOKED, aimharder.WAITLISTED: WAITLISTED}
 REASONS = {
     aimharder.FULL: "La clase está llena y su lista de espera también. Elige otra clase",
@@ -85,6 +99,21 @@ def note(store: Store, username: str, source: str, action: str, detail: object) 
     except sqlite3.Error as error:
         LOGGER.warning("Could not save a step: %s", error)
         LOGGER.debug(STACK_TRACE, exc_info=True)
+
+
+def notify(store: Store, username: str, title: str, body: str, page: str = "/mis-clases") -> None:
+    """Send a notice to the devices of a user. It never fails, as what is being done matters more."""
+    try:
+        store.add_notice(username, box_now(), title, body, page)
+    except sqlite3.Error as error:
+        LOGGER.warning("Could not save a notice: %s", error)
+        LOGGER.debug(STACK_TRACE, exc_info=True)
+
+
+def notify_class(store: Store, username: str, title: str, class_name: str, starts_at: datetime, text: str = "") -> None:
+    """Send a notice about a class."""
+    moment = f"{WEEKDAYS[starts_at.weekday()]} {starts_at:%d/%m} a las {starts_at.hour}:{starts_at:%M}"
+    notify(store, username, title, f"{class_name}, {moment}. {text}".strip())
 
 
 def sign_in(store: Store, username: str, encrypted_password: bytes) -> AimHarder:
@@ -254,7 +283,10 @@ class Booker:
         """Record why a class was not booked. If it is a penalty, try again when it ends."""
         if PENALTY not in reason.lower():
             self._finish(request, FAILED, reason, technical)
-        elif self.store.penalize(request, box_now(), PENALIZED):
+            return
+        if self.store.start_penalty(request.username, box_now()):
+            notify(self.store, request.username, *PENALTY_NOTICE)
+        if self.store.postpone(request, PENALIZED):
             self.store.log_booking(box_now(), request, PENDING, technical)
         else:
             self._finish(request, FAILED, f"{PENALIZED}, y no acaba antes de esta clase", technical)
@@ -272,5 +304,8 @@ class Booker:
 
     def _finish(self, request: Request, status: str, detail: str = "", technical: str = "") -> None:
         """Record the result of a request, also in the log. The admin reads there the technical reason, if any."""
-        self.store.finish(request, status, detail)
+        just_asked = request.asked_at and box_now() - request.asked_at < JUST_ASKED
+        if self.store.finish(request, status, detail) and not just_asked:
+            title, text = RESULT_NOTICES[status]
+            notify_class(self.store, request.username, title, request.class_name, request.starts_at, text)
         self.store.log_booking(box_now(), request, status, technical or detail)

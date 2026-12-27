@@ -22,6 +22,7 @@
   <li><strong>Tus plazas y listas de espera en AimHarder</strong>, aunque no las pidieras en Prímer. Las miramos cada media hora, menos por la noche.</li>
   <li><strong>La fecha en que acaba tu penalización</strong>, si tienes una, para volver a intentarlo después.</li>
   <li><strong>Tus sesiones abiertas</strong>: cuándo entraste y cuándo usaste Prímer por última vez en cada dispositivo.</li>
+  <li><strong>Los dispositivos en los que activas los avisos</strong>: la dirección y las claves que da tu navegador para enviártelos. Las borramos cuando los desactivas o se cierra tu sesión en ese dispositivo.</li>
   <li><strong>Los accesos a tu cuenta y su dirección de internet</strong>, para protegerla. Los borramos a los {{ log_days }} días.</li>
   <li><strong>Los intentos</strong> de reservar tus clases y de descargar el horario con tu cuenta. Los borramos a los {{ log_days }} días.</li>
   <li><strong>Lo que contesta AimHarder</strong> cuando reservas o cancelas, y sus errores. Nos sirve para mejorar Prímer. Lo guardamos sin tu contraseña hasta que borres tu cuenta.</li>
@@ -29,7 +30,8 @@
 </ul>
 
 <h2>Dónde los guardamos</h2>
-<p>En el servidor de Prímer. Solo los enviamos a AimHarder, para entrar, reservar y cancelar. No hay publicidad ni seguimiento.</p>
+<p>En el servidor de Prímer. Los enviamos a AimHarder para entrar, reservar y cancelar. No hay publicidad ni seguimiento.</p>
+<p>Si activas los avisos, también pasan por el servicio de avisos de tu navegador, como el de Apple o el de Google. Van cifrados y ese servicio no puede leerlos.</p>
 
 <h2>Cómo borrarlos</h2>
 <p>Borra tu cuenta desde <a href="{{ url_for('site.profile') }}">tu perfil</a>. Si no puedes entrar, pídeselo al administrador.</p>
@@ -43,6 +45,7 @@
 
 <h2>Cookies</h2>
 <p>Usamos una sola cookie, un archivo pequeño que recuerda en este dispositivo las cuentas con las que has entrado. Si cierras la sesión de todas tus cuentas, desaparece.</p>
+<p>Si activas los avisos, tu navegador también recuerda en qué cuentas lo has hecho, para que sigan funcionando cuando vuelvas a entrar. Lo olvida cuando los desactivas.</p>
 <p>La sesión se cierra sola si pasas {{ session_unused }} días sin usar Prímer, y como mucho al año de entrar. También se cierra si entras con una contraseña nueva en otro dispositivo, o si pulsas «Cerrar mis otras sesiones» en <a href="{{ url_for('site.profile') }}">tu perfil</a>.</p>
 
 {% if not g.user %}<a class="button" href="{{ url_for('site.sign_in') }}">Volver a la entrada</a>{% endif %}

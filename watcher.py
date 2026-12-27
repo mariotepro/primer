@@ -10,9 +10,9 @@ from threading import Event
 import requests
 
 from aimharder import LoginError, SessionExpired, explain, start_time
-from booker import RESULTS, box_now, note, sign_in
-from store import DOWNLOADED, FAILED, FROM_PRIMER, PENDING, WAITLISTED, Store, UserRequest
-from weekly import plan_fixed
+from booker import RESULTS, box_now, note, notify, notify_class, sign_in
+from store import BOOKED, DOWNLOADED, FAILED, FROM_PRIMER, PENDING, WAITLISTED, Store, UserRequest
+from weekly import missing_days, plan_fixed
 
 DAYS_AHEAD = 15
 REFRESH_EVERY = timedelta(minutes=30)
@@ -33,6 +33,25 @@ GONE = (
 GONE_WAITING = (
     "Ya no estás en la lista de espera en AimHarder, pero no podemos saber si has sido tú o el box. "
     "Compruébalo en AimHarder"
+)
+
+GONE_NOTICE = ("Se ha cancelado tu reserva", "No sabemos si has sido tú o el box. Compruébalo en AimHarder.")
+GONE_WAITING_NOTICE = ("Ya no estás en la lista de espera", GONE_NOTICE[1])
+# AimHarder may take a while to show what the user has cancelled here, and it is no news for them.
+JUST_CANCELLED = timedelta(hours=1)
+# How long before a fixed class its absence is told, so that there is a day left to ask for another one.
+TELL_MISSING_BEFORE = timedelta(days=4)
+# Turns in a row without reaching AimHarder with any account before telling the admin.
+OUTAGE_TURNS = 2
+REJECTED_NOTICE = (
+    "Prímer no puede entrar en tu cuenta",
+    "AimHarder no ha aceptado tu contraseña y no podemos reservar por ti. Entra en Prímer con la correcta.",
+    "/",
+)
+OUTAGE_NOTICE = (
+    "Prímer no puede conectar con AimHarder",
+    "Llevamos al menos media hora intentándolo con todas las cuentas. Mira el registro de actividad.",
+    "/admin/registro",
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -76,6 +95,7 @@ class Watcher:
         self.waiting: set[str] = set()
         # Users whose stored password no longer works.
         self.rejected: set[int] = set()
+        self.failed_turns = 0
 
     def run(self) -> None:
         """Refresh forever, surviving unexpected errors: everyone at each turn, and between turns who needs it."""
@@ -118,11 +138,24 @@ class Watcher:
         """Update the schedule and the places of everyone, the admin first, or only of some."""
         self.store.forget_planned(before=box_now())
         active = self.store.active_requests(since=box_now())
+        is_down = True
         for user in (u for u in self.store.users() if not u["blocked"] and (only is None or u["username"] in only)):
-            self._check_user(user, [r for r in active if r.user_id == user["id"]])
+            if self._check_user(user, [r for r in active if r.user_id == user["id"]]):
+                is_down = False
+        if only is None:
+            self._watch_outage(is_down)
 
-    def _check_user(self, user: dict, active: list[UserRequest]) -> None:
-        """Save the schedule that a user sees in AimHarder, and check their classes with it."""
+    def _watch_outage(self, is_down: bool) -> None:
+        """Tell the admin, once, that AimHarder cannot be reached with any account for several turns."""
+        self.failed_turns = self.failed_turns + 1 if is_down else 0
+        if self.failed_turns == OUTAGE_TURNS:
+            notify(self.store, self.store.admin, *OUTAGE_NOTICE)
+
+    def _check_user(self, user: dict, active: list[UserRequest]) -> bool:
+        """Save the schedule that a user sees in AimHarder, and check their classes with it.
+
+        Return False if AimHarder could not be reached.
+        """
         try:
             classes_by_day = self._read_classes(user)
         except (LoginError, SessionExpired, requests.RequestException, ConnectionError) as error:
@@ -131,11 +164,29 @@ class Watcher:
             if isinstance(error, LoginError):
                 self._reject(user)
             self.store.log_download(box_now(), user["username"], FAILED, explain(error))
-            return
+            return isinstance(error, LoginError)
+        missing_before = self._missing(user, classes_by_day)
         self._save_schedule(user["username"], classes_by_day)
         self._check_places(user["username"], classes_by_day, [r for r in active if r.status != PENDING])
-        self._drop_changed(classes_by_day, [r for r in active if r.status == PENDING])
+        self._drop_changed(user["username"], classes_by_day, [r for r in active if r.status == PENDING])
         plan_fixed(self.store, user, classes_by_day, box_now())
+        # A single empty answer may be a failure, so only what was also missing in the previous reading counts.
+        self._tell_missing(user, [c for c in self._missing(user, classes_by_day) if c in missing_before])
+        return True
+
+    def _missing(self, user: dict, days: Iterable[date]) -> list[dict]:
+        """Return the days without a fixed class, with the schedule that is saved now."""
+        now = box_now()
+        return missing_days(self.store, user, days, self.store.user_requests(user["id"], since=now), now)
+
+    def _tell_missing(self, user: dict, missing: list[dict]) -> None:
+        """Tell the user, once, which of their fixed classes will not be booked because there is no class."""
+        until = box_now() + TELL_MISSING_BEFORE
+        for item in missing:
+            name, starts_at = item["class_name"], item["starts_at"]
+            if starts_at <= until and self.store.tell_missing(user["id"], name, starts_at):
+                title, text = "Tu clase fija no está en el horario", "Si quieres, elige otra."
+                notify_class(self.store, user["username"], title, name, starts_at, text)
 
     def _read_classes(self, user: dict) -> dict[date, list[dict]]:
         """Read the classes of the next days with the account of a user."""
@@ -149,8 +200,9 @@ class Watcher:
     def _reject(self, user: dict) -> None:
         """Ask the user to sign in again, unless they have a new password or have been deleted meanwhile."""
         current = self.store.user(user["username"])
-        if current and current["password"] == user["password"]:
+        if current and current["password"] == user["password"] and user["id"] not in self.rejected:
             self.rejected.add(user["id"])
+            notify(self.store, user["username"], *REJECTED_NOTICE)
 
     def _save_schedule(self, username: str, classes_by_day: dict[date, list[dict]]) -> None:
         """Store the classes that a user sees, and record that they have been read."""
@@ -169,7 +221,10 @@ class Watcher:
         for (class_id, starts_at), item in found.items():
             status = place_status(item)
             if status and starts_at > now:
-                self.store.record_place(username, class_id, item["className"], starts_at, status)
+                before = self.store.record_place(username, class_id, item["className"], starts_at, status)
+                if before == WAITLISTED and status == BOOKED:
+                    title, text = "Ya tienes plaza", "Se ha liberado un sitio."
+                    notify_class(self.store, username, title, item["className"], starts_at, text)
         for request in placed:
             # An empty day is more likely a failed answer than every class being cancelled.
             if classes_by_day.get(request.starts_at.date()):
@@ -182,7 +237,6 @@ class Watcher:
             return
         LOGGER.info("Request %s: the place is lost", request.id)
         note(self.store, username, FROM_PRIMER, "place lost", {"starts_at": request.starts_at, "shown": item})
-        waiting = request.status == WAITLISTED
         if item is None:
             slot = (request.class_id, request.starts_at.date())
             moved = [c for (class_id, starts_at), c in found.items() if (class_id, starts_at.date()) == slot]
@@ -194,13 +248,28 @@ class Watcher:
         else:
             changed = item["cancelledId"] is not None
         if changed:
-            self.store.change_status(request, FAILED, CHANGED)
+            self._fail(username, request, CHANGED)
         elif is_free(item):
-            self.store.drop_place(request, GONE_WAITING if waiting else GONE)
+            self._drop(username, request)
         else:
-            self.store.change_status(request, FAILED, LOST_WAITING if waiting else LOST)
+            self._fail(username, request, LOST_WAITING if request.status == WAITLISTED else LOST)
 
-    def _drop_changed(self, classes_by_day: dict[date, list[dict]], pending: list[UserRequest]) -> None:
+    def _drop(self, username: str, request: UserRequest) -> None:
+        """Take out of the list a place cancelled in AimHarder, and tell the user unless they cancelled it here."""
+        waiting = request.status == WAITLISTED
+        if self.store.is_cancelled_here(request, since=box_now() - JUST_CANCELLED):
+            self.store.forget_place(request)
+        elif self.store.drop_place(request, GONE_WAITING if waiting else GONE):
+            title, text = GONE_WAITING_NOTICE if waiting else GONE_NOTICE
+            notify_class(self.store, username, title, request.class_name, request.starts_at, text)
+
+    def _fail(self, username: str, request: UserRequest, detail: str) -> None:
+        """Record that the user will not have a class, and tell them, unless it has changed meanwhile."""
+        if self.store.change_status(request, FAILED, detail):
+            text = "Entra en Prímer para ver qué ha pasado."
+            notify_class(self.store, username, "Revisa tu clase", request.class_name, request.starts_at, text)
+
+    def _drop_changed(self, username: str, classes_by_day: dict[date, list[dict]], pending: list[UserRequest]) -> None:
         """Fail the requests whose class was cancelled or moved, so that another time is not booked."""
         for request in pending:
             day = request.starts_at.date()
@@ -208,4 +277,4 @@ class Watcher:
             found = next((c for c in classes_by_day.get(day, []) if c["id"] == request.class_id), None)
             if found and (found["cancelledId"] is not None or start_time(found, day) != request.starts_at):
                 LOGGER.info("Request %s: the class has changed", request.id)
-                self.store.change_status(request, FAILED, CHANGED)
+                self._fail(username, request, CHANGED)

@@ -11,15 +11,17 @@ from unittest.mock import Mock, patch
 
 import pytest
 import requests
+from fake_push import Device
 
 from aimharder import LoginError, SessionExpired
 from booker import OPENS_BEFORE
-from conftest import ADMIN, BOOKING_ID, box_class, set_status
+from conftest import ADMIN, BOOKING_ID, box_class, penalize, set_status
 from store import PENALTY_LASTS, SESSION_LASTS, SESSION_UNUSED, Slot
 from watcher import CHANGED, GONE, GONE_WAITING, LOST, LOST_WAITING, Watcher
 from web import (
     COOKIE,
     LATE,
+    MAX_ACTIVATIONS,
     MAX_ASKS,
     MAX_CANCELS,
     MAX_BODY_BYTES,
@@ -60,6 +62,8 @@ PANEL = "/admin/"
 LOG = "/admin/registro"
 INFO = "/info"
 PROFILE = "/perfil"
+DEVICE = "/dispositivo"
+ENDPOINT = "https://web.push.apple.com/abc"
 BLOCKED = "Tu cuenta está bloqueada y no puedes entrar"
 
 
@@ -781,7 +785,7 @@ def test_a_penalized_request_tells_when_it_is_retried_and_can_be_retried_or_remo
     [request] = store.pending(until=STARTS, now=NOW)
     # Its booking is already open.
     detected = STARTS - timedelta(days=3)
-    store.penalize(request, detected, "Penalización en curso")
+    penalize(store, request, detected, "Penalización en curso")
 
     # Mock methods
     with patch("web.box_now", return_value=detected):
@@ -1530,8 +1534,8 @@ def test_main_starts_the_booker_and_the_website(store, monkeypatch):
 
     # Asserts
     tasks = [call.kwargs["args"][0].__qualname__ for call in thread.call_args_list]
-    assert tasks == ["Watcher.run", "Booker.run"]
-    assert thread.return_value.start.call_count == 2
+    assert tasks == ["Watcher.run", "Booker.run", "Sender.run"]
+    assert thread.return_value.start.call_count == 3
     options = serve.call_args.kwargs
     assert (options["port"], options["max_request_body_size"]) == (8000, MAX_BODY_BYTES)
     assert options["threads"] > MAX_WAITING_FOR_AIMHARDER
@@ -1553,7 +1557,7 @@ def test_shows_which_classes_are_being_booked(app, store, starts_at, penalized, 
     client = browser(app)
     store.add_request(1, WOD_ID, "WOD", starts_at)
     if penalized:
-        store.penalize(store.pending(starts_at, NOW)[0], NOW, "Penalización en curso")
+        penalize(store, store.pending(starts_at, NOW)[0], NOW, "Penalización en curso")
 
     # Invoke method
     page = client.get(MY_CLASSES).text
@@ -1875,3 +1879,76 @@ def test_the_filter_of_the_fixed_classes(app):
     # Asserts
     assert "Fijar WOD cada lunes a las 19:00" in page.text
     assert "Fijar OPEN" not in page.text
+
+
+def turn_on(client, **changes):
+    """Turn on the notices of a device."""
+    return client.post(DEVICE, data={**Device(Mock(host="box"), "a").data, "endpoint": ENDPOINT, **changes})
+
+
+def test_turning_the_notices_on_and_off(app, store):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    answers = [turn_on(client, first="1").status_code, turn_on(client).status_code]
+    during = client.get(PROFILE).text
+    notices = store.due_notices(NOW, NOW)
+    answers.append(client.post(f"{DEVICE}/quitar").status_code)
+
+    # Asserts
+    assert answers == [204, 204, 204]
+    assert f'data-endpoint="{ENDPOINT}"' in during
+    assert [(n.title, n.body, n.page) for n in notices] == [
+        ("Avisos activados", "Te avisaremos aquí de tus clases.", PROFILE)
+    ]
+    assert 'data-endpoint=""' in client.get(PROFILE).text
+
+
+@pytest.mark.parametrize("changes", [{"endpoint": "https://example.com/a"}, {"p256dh": "a"}, {"auth": "AAAA"}])
+def test_a_device_that_is_not_valid_is_rejected(app, changes):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    answer = turn_on(client, **changes)
+
+    # Asserts
+    assert answer.status_code == 400
+    assert 'data-endpoint=""' in client.get(PROFILE).text
+
+
+def test_the_notices_cannot_be_turned_on_all_the_time(app):
+    # Data
+    client = browser(app)
+
+    # Invoke method
+    codes = [turn_on(client).status_code for _ in range(MAX_ACTIVATIONS + 1)]
+
+    # Asserts
+    assert codes == [204] * MAX_ACTIVATIONS + [429]
+
+
+def test_the_script_of_the_notices_is_for_everyone(app):
+    # Invoke method
+    answer = app.test_client().get("/recibir-avisos")
+
+    # Asserts
+    assert answer.status_code == 200
+    assert answer.mimetype == "text/javascript"
+    assert answer.headers["Cache-Control"] == "no-store"
+
+
+def test_the_admin_is_told_about_the_users_that_are_new(app, store):
+    # Data
+    turn_on(browser(app, ADMIN))
+
+    # Invoke method
+    with patch("booker.box_now", return_value=NOW):
+        for _ in range(2):
+            browser(app, LUIS)
+
+    # Asserts
+    assert [(n.username, n.title, n.page) for n in store.due_notices(NOW, NOW)] == [
+        (ADMIN, "Hay un usuario nuevo", PANEL)
+    ]

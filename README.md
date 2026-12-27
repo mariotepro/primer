@@ -19,6 +19,8 @@ Cómo funciona por dentro, con diagramas: [docs/funcionamiento.md](docs/funciona
 
    Prímer solo admite conexiones desde el propio servidor. Si el proxy está en otro sitio, cambia `127.0.0.1` en `compose.yaml` por una dirección a la que solo llegue el proxy: quien se conecte sin pasar por él puede inventarse su dirección y saltarse el límite de intentos por dirección.
 
+El servidor tiene que poder llamar por HTTPS a AimHarder y, para los avisos en el móvil, a `fcm.googleapis.com`, `*.push.apple.com`, `updates.push.services.mozilla.com` y `*.notify.windows.com`.
+
 Los datos quedan en el volumen `data`.
 
 ## Copia de seguridad
