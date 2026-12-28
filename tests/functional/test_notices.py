@@ -269,7 +269,7 @@ def test_the_admin_is_told_once_that_aimharder_is_down(world):
     # Asserts
     text = "Llevamos al menos media hora intentándolo con todas las cuentas. Mira el registro de actividad."
     wait_until(lambda: len(device.notices()) == 2, "it is told")
-    assert device.notices()[1] == ("Prímer no puede conectar con AimHarder", text, "/admin/registro")
+    assert device.notices()[1] == ("Prímer no puede conectar con AimHarder", text, "/admin/registro?ver=horario")
 
 
 @pytest.mark.parametrize("fault", [HANG, 429, 503])

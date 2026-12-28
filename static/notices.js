@@ -2,6 +2,7 @@
 
 const { content: key, dataset } = document.querySelector('meta[name="notices"]');
 const section = document.querySelector("#notices");
+const button = section?.querySelector("#switch");
 const remembered = `notices:${dataset.account}`;
 const isSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 let { endpoint } = dataset;
@@ -57,17 +58,20 @@ function show() {
   section.querySelectorAll("[data-state]").forEach((part) => {
     part.hidden = part.dataset.state !== state();
   });
+  button.ariaChecked = String(state() === "on");
+  button.hidden = !["on", "off"].includes(state());
 }
 
-/** Do what a button asks and show how it ends. */
-async function press(button, action, problem) {
+/** Turn the notices on, or off if they were on, and show how it ends. */
+async function press() {
+  const [action, verb] = state() === "on" ? [turnOff, "desactivar"] : [turnOn, "activar"];
   button.disabled = true;
   document.dispatchEvent(new CustomEvent("notice"));
   try {
     await action();
   } catch (error) {
     console.debug("Could not change the notices", error);
-    document.dispatchEvent(new CustomEvent("notice", { detail: problem }));
+    document.dispatchEvent(new CustomEvent("notice", { detail: `No hemos podido ${verb} los avisos. Comprueba tu internet y prueba otra vez.` }));
   } finally {
     show();
     button.disabled = false;
@@ -88,10 +92,7 @@ async function turnOff() {
   endpoint = "";
 }
 
-section?.querySelector("#turn-on").addEventListener("click", (event) =>
-  press(event.target, turnOn, "No hemos podido activar los avisos. Comprueba tu internet y prueba otra vez."));
-section?.querySelector("#turn-off").addEventListener("click", (event) =>
-  press(event.target, turnOff, "No hemos podido desactivar los avisos. Comprueba tu internet y prueba otra vez."));
+button?.addEventListener("click", press);
 
 // Signing in again, or a change in the browser, would stop the notices of who had them on.
 if (isSupported && Notification.permission === "granted" && localStorage.getItem(remembered)) {

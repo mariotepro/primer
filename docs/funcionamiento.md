@@ -290,7 +290,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 
 ## La barra y los avisos de la pantalla
 
-Las tres páginas de las clases están en una barra abajo: «Clases fijas», «Horario» y «Mis clases». El navegador recuerda, mientras la app está abierta, el día y la altura de cada una (`static/tabs.js`). El resto de páginas sigue en el menú del círculo de perfil.
+Las tres páginas de las clases están en una barra abajo: «Clases fijas», «Horario» y «Mis clases». El navegador recuerda, mientras la app está abierta, el día y la altura de cada una (`static/tabs.js`). El resto de páginas sigue en el menú del círculo de perfil: enseñan primero lo principal, y lo que se usa poco o hay que explicar se abre al pulsar su fila. El registro de actividad enseña una parte cada vez: reservas, horario o accesos.
 
 Los avisos de lo que se acaba de hacer salen justo encima de la barra y se quedan hasta que el usuario los cierra o hace otra cosa (`static/toast.js`). Las preguntas y la ventana de los fallos salen en el mismo sitio, pero hay que contestarlas. En la página de entrada no hay barra, y los avisos salen encima del formulario.
 
@@ -332,6 +332,7 @@ Una página caducada o de otra sesión se rechaza antes de saber de quién es, a
 | Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | Si la reserva se ha cancelado en AimHarder, se le dice que no se sabe si ha sido él o el box |
 | Usuario | Recibir avisos en el móvil | Los activa en su perfil y llega uno de prueba | Si el móvil no puede o no deja, se le dice qué hacer |
 | Usuario | Usar varias cuentas en el mismo móvil | Cambia de una a otra desde su perfil | Una página abierta con la cuenta anterior no actúa sobre la nueva |
+| Usuario | Dar a Prímer su contraseña nueva de AimHarder | La escribe en su perfil y se guarda si AimHarder la acepta | Si no la acepta, sigue la anterior y se le pide otra vez |
 | Usuario | Cerrar la sesión de un dispositivo perdido | Desde su perfil, cierra todas menos la que usa | |
 | Usuario | Cambiar su nombre o borrar su cuenta | Se guarda, o se borran sus datos. Sus plazas de AimHarder no se cancelan | |
 | Administrador | Reservar antes que nadie | Su petición va siempre primero | Tras 5 errores seguidos, o mientras se rechaza su contraseña, pasan los demás |

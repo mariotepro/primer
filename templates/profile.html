@@ -2,50 +2,74 @@
 {% block title %}<h1>Mi perfil</h1>{% endblock %}
 
 {% block content %}
-<form method="post" class="fields">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <label>Nombre
-    <input name="name" autocomplete="name" maxlength="{{ max_name_length }}" value="{{ g.user.name }}">
-  </label>
-  <button>Guardar</button>
-</form>
+<div class="person">
+  <span class="initial" aria-hidden="true">{{ (g.user.name or g.user.username)[0] | upper }}</span>
+  <p><strong>{{ g.user.name or "Sin nombre" }}</strong><small>{{ g.user.username }}</small></p>
+</div>
 
-<section id="notices" hidden>
-  <h2>Avisos en este dispositivo</h2>
-  <div data-state="off" hidden>
-    <p>Te avisaremos aquí cuando reservemos una clase que tenías programada y cuando pase algo con tus reservas.</p>
-    <button id="turn-on">Activar avisos</button>
+<section id="notices" class="rows" hidden>
+  <div class="row">
+    <h2 id="notices-title">Avisos en este dispositivo</h2>
+    <button id="switch" class="switch" role="switch" aria-checked="false" aria-labelledby="notices-title"></button>
   </div>
-  <div data-state="on" hidden>
-    <p>Los avisos están activados en este dispositivo.</p>
-    <button id="turn-off" class="secondary">Desactivar avisos</button>
-  </div>
+  <p data-state="off" hidden>Actívalos y te avisaremos aquí cuando reservemos una clase que tenías programada y cuando pase algo con tus reservas.</p>
+  <p data-state="on" hidden>Están activados. Te avisaremos aquí de lo que pase con tus reservas.</p>
   <p data-state="iphone" hidden>Para recibir avisos en el iPhone o el iPad, añade Prímer a la pantalla de inicio. En Safari, pulsa el botón de compartir y después «Añadir a pantalla de inicio». Abre Prímer desde ahí y vuelve a tu perfil.</p>
   <p data-state="blocked" hidden>Este dispositivo no deja que Prímer te avise. Permite las notificaciones de Prímer en los ajustes del dispositivo o del navegador y vuelve aquí.</p>
   <p data-state="unsupported" hidden>Este navegador no puede recibir avisos. Actualízalo o prueba con otro.</p>
 </section>
 
-<h2>Cuenta de AimHarder</h2>
-<p>Tu cuenta es <strong>{{ g.user.username }}</strong>. Si cambias la contraseña en AimHarder, cierra la sesión aquí y entra con la nueva. Si no, Prímer no podrá reservar por ti.</p>
+<div class="rows">
+  <details name="profile">
+    <summary><h2>Cambiar mi nombre</h2></summary>
+    <form method="post" class="fields">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Nombre
+        <input name="name" autocomplete="name" maxlength="{{ max_name_length }}" value="{{ g.user.name }}">
+      </label>
+      <button>Guardar nombre</button>
+    </form>
+  </details>
+  <details name="profile">
+    <summary>
+      <div>
+        <h2>Contraseña de AimHarder</h2>
+        <small>Si la cambias en AimHarder, ven aquí y escribe la nueva</small>
+      </div>
+    </summary>
+    <p>Prímer entra en AimHarder con tu contraseña. Si la cambias allí y no nos das la nueva, no podremos reservar por ti.</p>
+    <form method="post" action="{{ url_for('site.submit_sign_in') }}" class="fields">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="username" value="{{ g.user.username }}">
+      <label>La contraseña que usas ahora en AimHarder
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button>Guardar contraseña</button>
+    </form>
+    <p class="muted">Si es nueva, tendrás que volver a entrar en tus otros dispositivos.</p>
+  </details>
+  <details name="profile">
+    <summary><h2>Cerrar sesión en otros dispositivos</h2></summary>
+    <p>Hazlo si pierdes el móvil o has entrado en un dispositivo que no es tuyo. Cerraremos tu sesión en todos los demás dispositivos. En este seguirás dentro.</p>
+    <form method="post" action="{{ url_for('site.close_other_sessions') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button>Cerrar mis otras sesiones</button>
+    </form>
+  </details>
+</div>
 
-<h2>Otros dispositivos</h2>
-<p>Si pierdes el móvil o has entrado en un dispositivo que no es tuyo, pulsa este botón. Cerraremos tu sesión en todos los demás dispositivos. En este seguirás dentro.</p>
-<form method="post" action="{{ url_for('site.close_other_sessions') }}">
-  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-  <button class="secondary">Cerrar mis otras sesiones</button>
-</form>
-
-<h2>Borrar la cuenta</h2>
 {% if g.is_admin %}
-<p>La cuenta del administrador no se puede borrar.</p>
+<p class="muted">La cuenta del administrador no se puede borrar.</p>
 {% else %}
-<p>Borraremos tus datos y las clases que has pedido, y Prímer dejará de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
-<details class="actions">
-  <summary>Borrar mi cuenta y mis datos</summary>
-  <form method="post" action="{{ url_for('site.delete_account') }}">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-    <button class="danger">Borrar para siempre</button>
-  </form>
-</details>
+<div class="rows">
+  <details name="profile">
+    <summary class="risky"><h2>Borrar mi cuenta y mis datos</h2></summary>
+    <p>Borraremos tus datos y las clases que has pedido, y Prímer dejará de reservar por ti. Las plazas que ya tienes en AimHarder no se cancelan.</p>
+    <form method="post" action="{{ url_for('site.delete_account') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="danger">Borrar para siempre</button>
+    </form>
+  </details>
+</div>
 {% endif %}
 {% endblock %}
