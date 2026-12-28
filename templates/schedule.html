@@ -1,46 +1,63 @@
 {% extends "base.html" %}
 {% from "request.html" import choices, outcome with context %}
+{% from "shapes.html" import shape %}
 
 {% block scripts %}<script src="{{ url_for('static', filename='app.js') }}" type="module"></script>
 <script src="{{ url_for('static', filename='live.js') }}" type="module"></script>{% endblock %}
 
 {% set day_labels = {"failed": "Hay una clase sin reservar por un problema", "pending": "Hay una clase programada", "waitlisted": "En lista de espera", "booked": "Todo reservado"} %}
 
+{% block title %}<h1>Horario</h1>{% endblock %}
+
+{# How many places are left or, before the class opens, when it does. #}
+{% macro places(item, room) %}
+{% set opens_at, free = item.starts_at - opens_before, item | free_places %}
+{% if opens_at > now %}<small>{{ room }} • Se abre el {{ opens_at | weekday }} {{ opens_at.strftime("%d/%m a las %H:%M") }}</small>
+{% elif free is none %}<small>{{ room }}</small>
+{% elif free == 0 %}<small class="few">{{ room }} • Llena. Te apuntaremos en la lista de espera si hay sitio</small>
+{% else %}<small {% if free <= 3 %}class="few"{% endif %}>{{ room }} • {{ "Queda" if free == 1 else "Quedan" }} {{ free }} de {{ item.limit }} plazas</small>{% endif %}
+{% endmacro %}
+
 {% block content %}
-<h1>Horario</h1>
 <nav class="days" aria-label="Días" data-live data-state="{{ state }}" data-state-address="{{ url_for('site.changes') }}">
   {% for option in days %}
   <a href="{{ url_for('site.schedule', dia=option) }}" {% if option == day %}aria-current="date"{% endif %}>
     <span>{{ (option | weekday)[:3] }}</span>{{ option.day }}
-    {% if option in day_statuses %}<i class="dot {{ day_statuses[option] }}"><span class="visually-hidden">{{ day_labels[day_statuses[option]] }}</span></i>{% endif %}
+    {% if option in day_statuses %}<i class="dot {{ day_statuses[option] }}">{{ shape(day_statuses[option]) }}<span class="visually-hidden">{{ day_labels[day_statuses[option]] }}</span></i>{% endif %}
   </a>
   {% endfor %}
 </nav>
 
 {% include "filter.html" %}
-{% if updated_at %}<p class="muted" data-live>Horario actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 
-<ul class="list" id="classes" data-live>
-  {% for item in classes %}
-  {% set mine = asked_by_class.get((item.id, item.starts_at)) %}
-  <li class="colored" style="--hue: {{ item.className | hue }}">
-    <div>
-      {{ item.time }}
-      <strong>{{ item.className }}</strong>
-      <small>{{ item.boxName.split(" / ")[-1] }} • {{ item.ocupation }}/{{ item.limit }} ocupadas</small>
-      {% if mine %}{{ outcome(mine) }}{% endif %}
-    </div>
-    {% if mine %}{{ choices(mine, day) }}{% else %}
-    <form method="post" action="{{ url_for('site.add_request', dia=day) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="day" value="{{ day }}">
-      {% set action = "Programar" if item.starts_at - opens_before > now else "Reservar" %}
-      <button {% if action == "Programar" %}class="later"{% endif %} name="class_id" value="{{ item.id }}" aria-label="{{ action }} {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">{{ action }}</button>
-    </form>
-    {% endif %}
-  </li>
+<h2>{{ day | day_name }}</h2>
+<div id="classes" data-live>
+  {% for part, part_classes in classes | by_part %}
+  <h3>{{ part }}</h3>
+  <ul class="list">
+    {% for item in part_classes %}
+    {% set mine = asked_by_class.get((item.id, item.starts_at)) %}
+    {% set room = item.boxName.split(" / ")[-1] %}
+    <li class="colored" style="--hue: {{ item.className | hue }}">
+      <div>
+        <span class="hour">{{ item.time }}</span>
+        <strong>{{ item.className }}</strong>
+        {% if mine %}<small>{{ room }}</small>{{ outcome(mine) }}{% else %}{{ places(item, room) }}{% endif %}
+      </div>
+      {% if mine %}{{ choices(mine, day) }}{% else %}
+      <form method="post" action="{{ url_for('site.add_request', dia=day) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="day" value="{{ day }}">
+        {% set action = "Programar" if item.starts_at - opens_before > now else "Reservar" %}
+        <button {% if action == "Programar" %}class="later"{% endif %} name="class_id" value="{{ item.id }}" aria-label="{{ action }} {{ item.className }} a las {{ item.starts_at.strftime('%H:%M') }}">{{ action }}</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
   {% else %}
-  <li>{% if updated_at %}No quedan clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario se está cargando. Tarda unos segundos. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a cargar</a>{% endif %}</li>
+  <p class="empty">{% if updated_at %}No quedan clases{% if chosen_types %} de los tipos elegidos{% endif %} este día.{% else %}El horario se está cargando. Tarda unos segundos. <a href="{{ url_for('site.schedule', dia=day) }}">Volver a cargar</a>{% endif %}</p>
   {% endfor %}
-</ul>
+</div>
+{% if updated_at %}<p class="muted" data-live>Horario actualizado el {{ updated_at.strftime("%d/%m a las %H:%M") }}</p>{% endif %}
 {% endblock %}

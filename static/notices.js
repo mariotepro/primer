@@ -50,28 +50,26 @@ function state() {
   return endpoint && Notification.permission === "granted" ? "on" : "off";
 }
 
-/** Show in the profile what can be done, and what has gone wrong, if anything. */
-function show(problem = "") {
+/** Show in the profile what can be done. */
+function show() {
   if (!section) return;
   section.hidden = false;
   section.querySelectorAll("[data-state]").forEach((part) => {
     part.hidden = part.dataset.state !== state();
   });
-  const notice = section.querySelector(".notice");
-  notice.textContent = problem;
-  notice.hidden = !problem;
 }
 
 /** Do what a button asks and show how it ends. */
 async function press(button, action, problem) {
   button.disabled = true;
+  document.dispatchEvent(new CustomEvent("notice"));
   try {
     await action();
-    show();
   } catch (error) {
     console.debug("Could not change the notices", error);
-    show(problem);
+    document.dispatchEvent(new CustomEvent("notice", { detail: problem }));
   } finally {
+    show();
     button.disabled = false;
   }
 }

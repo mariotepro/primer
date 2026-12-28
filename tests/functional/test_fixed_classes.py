@@ -28,7 +28,8 @@ def fix(browser, **changes):
 
 def starts(browser):
     """Return the days of the classes of a user, with their statuses."""
-    return [(re.search(r"\d\d/\d\d", text).group(), status) for status, text in browser.classes()]
+    days = [(re.search(r"(\d+) de enero", text).group(1), status) for status, text in browser.classes()]
+    return [(f"{int(day):02}/01", status) for day, status in days]
 
 
 def test_it_is_booked_every_week_without_doing_anything(world):
@@ -321,3 +322,21 @@ def test_two_fixed_classes_on_the_same_day(world):
 
     # Asserts
     assert world.box.places[CORE, "20270107"] == {ANA: BOOKED}
+
+
+def test_dropping_every_week_by_mistake_is_undone(world):
+    # Data
+    ana = world.user()
+    fix(ana)
+    before = starts(ana)
+
+    # Invoke method
+    page = ana.post(f"/reservas/{ana.request_id()}/quitar", every_week="1")
+    dropped = starts(ana)
+    ana.post(FIXED, **WOD_SLOT, every_week="1", undo="1")
+
+    # Asserts
+    assert "WOD ya no es fija." in page.text
+    assert "Deshacer" in page.text
+    assert dropped == []
+    assert starts(ana) == before != []

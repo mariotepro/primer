@@ -2,12 +2,12 @@
 // something has changed. Without this file, the buttons load the page again and the changes are seen then.
 
 const CHECK_EVERY_MS = 2000;
-const MESSAGE_LASTS_MS = 10_000;
 let isChecking = false;
 
 // For the pages that ask or explain something, which would otherwise take the place of this one.
 const dialog = document.createElement("dialog");
 document.body.append(dialog);
+const toasts = document.querySelector("#toasts");
 
 /** Return the parts of the page that change. */
 function liveParts() {
@@ -45,17 +45,6 @@ async function refresh() {
   if (parts.every((part) => part.isConnected)) replaceParts(parts, page);
 }
 
-/** Show a message over the page for a while, wherever the user is looking. */
-function notify(text) {
-  document.querySelector(".toast")?.remove();
-  const toast = document.createElement("p");
-  toast.className = "notice toast";
-  toast.role = "alert";
-  toast.textContent = text;
-  document.body.append(toast);
-  setTimeout(() => toast.remove(), MESSAGE_LASTS_MS);
-}
-
 /** Show the answer to a button: a question or an error over the page, or the classes as they are now. */
 async function show(answer, parts) {
   const page = await readPage(answer);
@@ -68,8 +57,8 @@ async function show(answer, parts) {
     return;
   }
   dialog.close();
-  const messages = [...page.querySelectorAll(".notice")].map((notice) => notice.textContent);
-  if (messages.length) notify(messages.join(" "));
+  // What the last button said is old now, even if this one says nothing.
+  toasts.replaceChildren(...(page.querySelector("#toasts")?.children ?? []));
   // If the page has changed meanwhile, the answer may be of another day.
   if (parts.every((part) => part.isConnected)) replaceParts(parts, page);
   else await refresh();
@@ -85,7 +74,10 @@ async function ask(place, address, options) {
     await show(await fetch(address, options), parts);
   } catch (error) {
     console.debug("Could not send the button", error);
-    notify("No hay conexión con Prímer. Comprueba tu internet y prueba otra vez.");
+    // It would hide the notice.
+    dialog.close();
+    const detail = "No hay conexión con Prímer. Comprueba tu internet y prueba otra vez.";
+    document.dispatchEvent(new CustomEvent("notice", { detail }));
   } finally {
     place.ariaBusy = null;
   }
@@ -111,7 +103,7 @@ async function check() {
 
 document.addEventListener("submit", async (event) => {
   const form = event.target;
-  if (!form.closest("[data-live]") && !dialog.contains(form)) return;
+  if (!form.closest("[data-live], #toasts") && !dialog.contains(form)) return;
   event.preventDefault();
   await ask(form, form.action, { method: "POST", body: new FormData(form, event.submitter) });
 });

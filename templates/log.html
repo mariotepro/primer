@@ -11,8 +11,9 @@
 } %}
 {% set moment = "%d/%m a las %H:%M:%S" %}
 
+{% block title %}<h1>Registro de actividad</h1>{% endblock %}
+
 {% block content %}
-<h1>Registro de actividad</h1>
 <p class="muted">Aquí ves las últimas {{ shown }} anotaciones de cada tipo, con la más reciente primero. Se borran a los {{ days }} días.</p>
 
 <h2>Reservas</h2>

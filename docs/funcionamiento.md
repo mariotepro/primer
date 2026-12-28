@@ -288,6 +288,19 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 - El horario que llega bien no se guarda. De los accesos solo queda el tipo de error y su código, nunca la contraseña ni la sesión.
 - No caduca. Se borra con la cuenta.
 
+## La barra y los avisos de la pantalla
+
+Las tres páginas de las clases están en una barra abajo: «Clases fijas», «Horario» y «Mis clases». El navegador recuerda, mientras la app está abierta, el día y la altura de cada una (`static/tabs.js`). El resto de páginas sigue en el menú del círculo de perfil.
+
+Los avisos de lo que se acaba de hacer salen justo encima de la barra y se quedan hasta que el usuario los cierra o hace otra cosa (`static/toast.js`). Las preguntas y la ventana de los fallos salen en el mismo sitio, pero hay que contestarlas. En la página de entrada no hay barra, y los avisos salen encima del formulario.
+
+El botón «Deshacer» solo sale si todo quedaría igual que antes:
+
+- **Al quitar una clase:** no sale si había fallado o si esperaba a que acabase una penalización, porque volver a pedirla la intentaría en ese momento.
+- **Al fijar una clase:** no sale si el usuario ya había pedido alguna de esas fechas, porque también se borraría.
+- **Al quitar una clase fija:** no sale si alguna de sus fechas se había quitado antes o había fallado, porque se volvería a pedir.
+- **Al reservar o cancelar una plaza:** nunca sale. Cancelar pregunta antes.
+
 ## Averiguar qué ha pasado con una clase
 
 La tabla `steps` guarda en orden todo lo que pasa con las clases de cada usuario:
@@ -308,8 +321,9 @@ Una página caducada o de otra sesión se rechaza antes de saber de quién es, a
 |---|---|---|---|
 | Visitante | Entrar por primera vez | AimHarder comprueba su contraseña y se crea su cuenta | Se explica si la contraseña no vale o si AimHarder no responde |
 | Visitante | Saber qué datos se guardan | Lo lee sin entrar | |
-| Usuario | Ver el horario | Ve las clases de su tarifa en 15 días, con filtro por tipo y un punto de color en los días con clases suyas | Si aún no se ha leído, se le dice y se vuelve a intentar |
+| Usuario | Ver el horario | Ve las clases de su tarifa en 15 días, con filtro por tipo y una marca en los días con clases suyas, con un color y una forma por estado. Cada clase dice cuántas plazas quedan o, si no se ha abierto, cuándo se abre | Si aún no se ha leído, se le dice y se vuelve a intentar |
 | Usuario | Programar una clase | Se reserva sola al abrirse | Si ya no existe, se le dice |
+| Usuario | Deshacer lo que acaba de hacer | Al programar, fijar o quitar una clase, el aviso tiene un botón «Deshacer» | Si la clase ya se ha reservado, se le dice que la cancele |
 | Usuario | Tener una clase todas las semanas | La fija una vez y se reserva sola cada semana | Si un día no la hay, sale en «Mis clases». Si no se consigue plaza, se avisa como siempre |
 | Usuario | Quitar una clase fija | Elige entre quitar solo esa fecha o todas las semanas | Si ya tiene plaza, se le dice que no se ha cancelado |
 | Usuario | Reservar una clase ya abierta | Se pide al momento. Si está llena, entra en la lista de espera | Ve el motivo |

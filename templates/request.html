@@ -1,7 +1,8 @@
+{% from "shapes.html" import shape %}
 {% set labels = {"pending": "Programada", "booked": "Reservada", "waitlisted": "En lista de espera", "failed": "No reservada", "missing": "No hay clase"} %}
 
 {% macro outcome(item) %}
-<span class="status {{ item.status }}">{{ "Reservando…" if item.trying else labels[item.status] }}{% if item.fixed or item.status == "missing" %} · Fija cada {{ item.starts_at | weekday }}{% endif %}</span>
+<span class="status {{ item.status }}">{{ shape(item.status) }}{{ "Reservando…" if item.trying else labels[item.status] }}{% if item.fixed or item.status == "missing" %} · Fija cada {{ item.starts_at | weekday }}{% endif %}</span>
 {% if item.status == "missing" %}<small>Tu clase no está en el horario de ese día. Si quieres ir a otra, elígela en el horario.</small>{% endif %}
 {% if item.status == "pending" and item.starts_at - opens_before > now %}
 <small>Prímer la reservará el {{ (item.starts_at - opens_before) | weekday }} {{ (item.starts_at - opens_before).strftime("%d/%m a las %H:%M") }}</small>
@@ -39,7 +40,8 @@
 
 {% macro description(item) %}
 <div>
-  {{ item.starts_at | weekday }} {{ item.starts_at.strftime("%d/%m · %H:%M") }}
+  {{ item.starts_at | day_name }}
+  <span class="hour">{{ item.starts_at.strftime("%H:%M") }}</span>
   <strong>{{ item.class_name }}</strong>
   {{ outcome(item) }}
 </div>
