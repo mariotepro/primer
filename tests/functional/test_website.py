@@ -488,7 +488,8 @@ def test_deleting_the_account_while_it_is_booking(world):
     # Asserts
     assert "Hemos borrado la cuenta" in page.text
     assert ana.get("/").url.endswith("/entrar")
-    assert ANA not in admin.get("/admin/").text + admin.get("/admin/registro").text
+    pages = ("/admin/", *(f"/admin/registro?ver={part}" for part in ("reservas", "horario", "accesos")))
+    assert ANA not in "".join(admin.get(path).text for path in pages)
 
 
 def test_blocking_and_unblocking_a_user(world):
@@ -497,15 +498,17 @@ def test_blocking_and_unblocking_a_user(world):
     ana.ask()
 
     # Invoke method
-    admin.post("/admin/usuarios/bloquear", username=ANA)
+    blocked = admin.post("/admin/usuarios/bloquear", username=ANA).text
     inside = ana.get("/")
     again = Browser(world).sign_in(ANA)
     world.go_to(OPENS + timedelta(seconds=1))
     booked_while_blocked = world.box.count(ANA, "book")
-    admin.post("/admin/usuarios/desbloquear", username=ANA)
+    unblocked = admin.post("/admin/usuarios/desbloquear", username=ANA).text
     ana.sign_in(ANA)
 
     # Asserts
+    assert f"Has bloqueado a {ANA}" in blocked
+    assert f"Has desbloqueado a {ANA}" in unblocked
     assert "Tu cuenta está bloqueada" in inside.text
     assert again.status_code == 403
     assert booked_while_blocked == 0
@@ -517,10 +520,12 @@ def test_the_admin_deletes_others_but_not_themselves(world):
     admin, ana = world.user(ADMIN), world.user()
 
     # Invoke method
-    for username in (ADMIN, ANA):
-        admin.post("/admin/usuarios/borrar", username=username)
+    told = [admin.post("/admin/usuarios/borrar", page="/admin/", username=name).text for name in (ADMIN, ANA)]
 
     # Asserts
+    text = f"Has borrado la cuenta {ANA} y sus datos."
+    assert [text in page for page in told] == [False, True]
+    assert text not in admin.get("/admin/").text
     assert ana.get("/").url.endswith("/entrar")
     assert "Usuarios" in admin.get("/admin/").text
 

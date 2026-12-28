@@ -290,7 +290,7 @@ La tabla `answers` guarda, por usuario, lo que contesta AimHarder a cada reserva
 
 ## La barra y los avisos de la pantalla
 
-Las tres páginas de las clases están en una barra abajo: «Clases fijas», «Horario» y «Mis clases». El navegador recuerda, mientras la app está abierta, el día y la altura de cada una (`static/tabs.js`). El resto de páginas sigue en el menú del círculo de perfil.
+Las tres páginas de las clases están en una barra abajo: «Clases fijas», «Horario» y «Mis clases». El navegador recuerda, mientras la app está abierta, el día y la altura de cada una (`static/tabs.js`). El resto de páginas sigue en el menú del círculo de perfil: enseñan primero lo principal, y lo que se usa poco o hay que explicar se abre al pulsar su fila. El registro de actividad enseña una parte cada vez: reservas, horario o accesos.
 
 Los avisos de lo que se acaba de hacer salen justo encima de la barra y se quedan hasta que el usuario los cierra o hace otra cosa (`static/toast.js`). Las preguntas y la ventana de los fallos salen en el mismo sitio, pero hay que contestarlas. En la página de entrada no hay barra, y los avisos salen encima del formulario.
 

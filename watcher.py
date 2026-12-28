@@ -51,7 +51,7 @@ REJECTED_NOTICE = (
 OUTAGE_NOTICE = (
     "Prímer no puede conectar con AimHarder",
     "Llevamos al menos media hora intentándolo con todas las cuentas. Mira el registro de actividad.",
-    "/admin/registro",
+    "/admin/registro?ver=horario",
 )
 
 LOGGER = logging.getLogger(__name__)

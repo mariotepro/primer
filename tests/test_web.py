@@ -1319,7 +1319,7 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
     admin = browser(app, ADMIN)
 
     # Invoke method
-    empty = admin.get(LOG)
+    empty = admin.get(LOG).text + admin.get(LOG, query_string={"ver": "horario"}).text
     store.log_booking(NOW, pending, "pending", "Todavía no estaba abierta")
     store.log_booking(
         NOW + timedelta(seconds=2),
@@ -1329,23 +1329,26 @@ def test_the_log_shows_the_attempts_to_book_and_to_read_the_schedule(app, store)
     )
     store.log_download(NOW, ANA, "downloaded", "")
     store.log_download(NOW, ANA, "failed", "AimHarder no ha respondido bien (503)")
-    page = admin.get(LOG)
+    bookings = admin.get(LOG, query_string={"ver": "nada"})
+    downloads = admin.get(LOG, query_string={"ver": "horario"})
 
     # Asserts
-    assert LOG in empty.text
-    assert "Todavía no hay intentos de reserva" in empty.text
-    assert "Todavía no hay descargas" in empty.text
-    assert "WOD del 11/01 a las 19:00" in page.text
-    assert "04/01 a las 12:00:02" in page.text
+    assert "Todavía no hay intentos de reserva" in empty
+    assert "Todavía no hay descargas" in empty
+    assert "WOD del 11/01 a las 19:00" in bookings.text
+    assert "Hoy, lunes 4 de enero" in bookings.text
+    assert "12:00:02" in bookings.text
     for text in (
         "Se vuelve a intentar",
         "Todavía no estaba abierta",
         "No reservada",
         "La clase está llena y su lista de espera también. Elige otra clase",
     ):
-        assert text in page.text
+        assert text in bookings.text
+        assert text not in downloads.text
     for text in ("Descargado", "Fallida", "AimHarder no ha respondido bien (503)"):
-        assert text in page.text
+        assert text in downloads.text
+        assert text not in bookings.text
 
 
 @pytest.mark.parametrize(("seconds", "recorded"), [(59, 0), (60, 60)])
@@ -1672,7 +1675,7 @@ def test_the_admin_sees_who_enters_and_who_tries_to(app, store, aimharder):
     aimharder.side_effect = LoginError("mal")
     stranger.post(SIGN_IN, data={"username": ANA, "password": "mala"}, environ_base={"REMOTE_ADDR": "8.8.8.8"})
     stranger.post(SIGN_IN, data={"username": "mi-contraseña", "password": "x"})
-    page = admin.get(LOG).text
+    page = admin.get(LOG, query_string={"ver": "accesos"}).text
     before = events(store)
     admin.post("/admin/usuarios/borrar", data={"username": ANA})
 

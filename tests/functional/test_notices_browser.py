@@ -8,7 +8,7 @@ from playwright.sync_api import expect, sync_playwright
 from world import ANA, LUIS, PASSWORD, wait_until
 
 IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Safari/604.1"
-ON, OFF = "Los avisos están activados", "Te avisaremos aquí cuando reservemos"
+ON, OFF = "Están activados. Te avisaremos aquí", "Actívalos y te avisaremos aquí"
 SUBSCRIBE = """({ endpoint, p256dh, auth }) => {
   const make = (key) => ({
     endpoint: localStorage.address ?? endpoint,
@@ -61,6 +61,11 @@ def open_page(world, device):
     assert errors == []
 
 
+def switch(page):
+    """Return what turns the notices on and off."""
+    return page.get_by_role("switch", name="Avisos en este dispositivo")
+
+
 def sign_in(page, username, password=PASSWORD):
     """Fill in the form."""
     page.goto("/entrar?otra=1")
@@ -76,18 +81,20 @@ def test_turning_them_on_and_off(world, open_page, device):
     expect(page.get_by_text(OFF)).to_be_visible()
 
     # Invoke method
-    page.get_by_role("button", name="Activar avisos", exact=True).click()
+    switch(page).click()
 
     # Asserts
     expect(page.get_by_text(ON)).to_be_visible()
     expect(page.get_by_text(OFF)).to_be_hidden()
+    expect(switch(page)).to_be_checked()
     wait_until(lambda: world.push.received["phone"], "the first one arrives")
     page.reload()
     expect(page.get_by_text(ON)).to_be_visible()
-    page.get_by_role("button", name="Desactivar avisos").click()
+    switch(page).click()
     expect(page.get_by_text(OFF)).to_be_visible()
     page.reload()
     expect(page.get_by_text(OFF)).to_be_visible()
+    expect(switch(page)).not_to_be_checked()
     assert 'data-endpoint=""' in page.content()
     assert page.evaluate("localStorage.subscriptions") == "1"
 
@@ -97,7 +104,7 @@ def test_not_giving_permission_explains_what_to_do(open_page):
     page = open_page(permission="denied")
 
     # Invoke method
-    page.get_by_role("button", name="Activar avisos", exact=True).click()
+    switch(page).click()
 
     # Asserts
     expect(page.get_by_text("Este dispositivo no deja que Prímer te avise")).to_be_visible()
@@ -118,13 +125,29 @@ def test_a_browser_without_notices_explains_what_to_do(open_page, options, text)
     # Asserts
     expect(page.get_by_text(text)).to_be_visible()
     expect(page.get_by_text(OFF)).to_be_hidden()
+    expect(switch(page)).to_be_hidden()
+
+
+def test_a_failure_when_turning_them_off_leaves_them_on(open_page):
+    # Data
+    page = open_page()
+    switch(page).click()
+    expect(page.get_by_text(ON)).to_be_visible()
+    page.route("**/dispositivo/quitar", lambda route: route.abort(), times=1)
+
+    # Invoke method
+    switch(page).click()
+
+    # Asserts
+    expect(page.get_by_text("No hemos podido desactivar los avisos")).to_be_visible()
+    expect(switch(page)).to_be_checked()
 
 
 def test_a_failure_is_explained_and_can_be_tried_again(open_page):
     # Data
     page = open_page()
     page.route("**/dispositivo", lambda route: route.abort(), times=1)
-    button = page.get_by_role("button", name="Activar avisos", exact=True)
+    button = switch(page)
 
     # Invoke method
     button.click()
@@ -139,7 +162,7 @@ def test_a_failure_is_explained_and_can_be_tried_again(open_page):
 def test_they_go_on_after_signing_in_again_but_only_for_who_turned_them_on(world, open_page, device):
     # Data
     page = open_page()
-    page.get_by_role("button", name="Activar avisos", exact=True).click()
+    switch(page).click()
     expect(page.get_by_text(ON)).to_be_visible()
 
     # Invoke method
@@ -158,7 +181,7 @@ def test_they_go_on_after_signing_in_again_but_only_for_who_turned_them_on(world
 def test_an_address_changed_by_the_browser_is_saved(world, open_page, device):
     # Data
     page = open_page()
-    page.get_by_role("button", name="Activar avisos", exact=True).click()
+    switch(page).click()
     expect(page.get_by_text(ON)).to_be_visible()
 
     # Invoke method
@@ -174,7 +197,7 @@ def test_a_notice_is_shown_and_opens_its_page(open_page):
     # Data
     page = open_page()
     page.context.grant_permissions(["notifications"])
-    page.get_by_role("button", name="Activar avisos", exact=True).click()
+    switch(page).click()
     expect(page.get_by_text(ON)).to_be_visible()
     [worker] = page.context.service_workers
     worker.evaluate(

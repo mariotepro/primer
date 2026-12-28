@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import date, datetime, timedelta
 from ipaddress import ip_address, ip_network
+from itertools import groupby
 from pathlib import Path
 from threading import BoundedSemaphore, Thread
 
@@ -61,7 +62,7 @@ from watcher import CHANGED, DAYS_AHEAD, GONE, GONE_WAITING, LOST, LOST_WAITING,
 from weekly import missing_days, plan_fixed, typical_classes, unopened
 
 # A test checks that compose.yaml installs this same version.
-VERSION = "2.2"
+VERSION = "2.3"
 PORT = 8000
 STATIC_FOLDER = Path(__file__).parent / "static"
 MAX_NAME_LENGTH = 40
@@ -321,6 +322,12 @@ def by_part(classes: list[dict]) -> list[tuple[str, list[dict]]]:
         hour = item["slot"].hour if "slot" in item else f"{item['starts_at']:%H:%M}"
         parts["Por la mañana" if hour < AFTERNOON else "Por la tarde"].append(item)
     return [(name, items) for name, items in parts.items() if items]
+
+
+@site.app_template_filter("by_day")
+def by_day(entries: list[dict]) -> list[tuple[date, list[dict]]]:
+    """Split the entries of the log, which are in order, into those of each day."""
+    return [(day, list(items)) for day, items in groupby(entries, key=lambda entry: entry["happened_at"].date())]
 
 
 @site.app_template_filter("free_places")
@@ -1078,13 +1085,19 @@ def users() -> str:
 
 @panel.get("/registro")
 def log() -> str:
-    """Show the latest attempts to book and to read the schedule."""
+    """Show the latest attempts to book, to read the schedule or to sign in."""
     store = current_app.config["STORE"]
+    part = request.args.get("ver")
+    if part == "horario":
+        entries = store.log(bookings=False)
+    elif part == "accesos":
+        entries = store.accesses()
+    else:
+        part, entries = "reservas", store.log(bookings=True)
     return render_template(
         "log.html",
-        bookings=store.log(bookings=True),
-        downloads=store.log(bookings=False),
-        accesses=store.accesses(),
+        part=part,
+        entries=entries,
         days=LOG_KEPT.days,
         shown=LOG_SHOWN,
     )
@@ -1104,6 +1117,7 @@ def block_user() -> Response:
     user = chosen_user()
     current_app.config["STORE"].set_blocked(user["id"], True)
     record_access("user_blocked", g.user["username"], user["username"])
+    tell(f"Has bloqueado a {user['username']}. Hemos cerrado sus sesiones y Prímer no reservará sus clases.")
     return redirect(url_for(USERS))
 
 
@@ -1113,15 +1127,18 @@ def unblock_user() -> Response:
     user = chosen_user()
     current_app.config["STORE"].set_blocked(user["id"], False)
     record_access("user_unblocked", g.user["username"], user["username"])
+    tell(f"Has desbloqueado a {user['username']}. Ya puede volver a entrar.")
     return redirect(url_for(USERS))
 
 
 @panel.post("/usuarios/borrar")
 def delete_user() -> Response:
     """Delete a user with their stored password and requests."""
-    current_app.config["STORE"].delete_user(chosen_user()["id"])
+    user = chosen_user()
+    current_app.config["STORE"].delete_user(user["id"])
     # Nothing is kept about them, so it does not say who they were.
     record_access("user_deleted", g.user["username"])
+    tell(f"Has borrado la cuenta {user['username']} y sus datos.")
     return redirect(url_for(USERS))
 
 

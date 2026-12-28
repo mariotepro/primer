@@ -291,3 +291,24 @@ def test_a_fixed_class_is_chosen_and_dropped_without_reloading(world, page):
     assert is_same_page
     expect(question).to_have_count(0)
     expect(page.locator("main")).to_contain_text("Todavía no tienes clases")
+
+
+def test_the_profile_opens_one_thing_at_a_time(page):
+    # Data
+    page.goto("/perfil")
+    name = page.get_by_label("Nombre")
+    delete = page.get_by_role("button", name="Borrar para siempre")
+    expect(name).to_be_hidden()
+    expect(delete).to_be_hidden()
+
+    # Invoke method
+    page.get_by_text("Borrar mi cuenta y mis datos").click()
+    expect(delete).to_be_visible()
+    page.get_by_text("Cambiar mi nombre").click()
+
+    # Asserts
+    expect(delete).to_be_hidden()
+    name.fill("Ana López")
+    page.get_by_role("button", name="Guardar nombre").click()
+    expect(page.locator(".person")).to_contain_text("Ana López")
+    expect(page.locator(".toast")).to_contain_text("Hemos guardado tu nombre.")
