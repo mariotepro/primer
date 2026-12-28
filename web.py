@@ -573,6 +573,9 @@ def submit_sign_in() -> Response | tuple[str, int]:
         store.close_session(old_token)
     session[TOKENS] = {**tokens, username: store.open_session(username, box_now())}
     use_account(username)
+    if "user" in g and g.user["username"] == username:
+        flash("AimHarder ha aceptado tu contraseña y la hemos guardado.")
+        return redirect(url_for(PROFILE))
     return redirect(url_for(SCHEDULE))
 
 

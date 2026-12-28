@@ -4,7 +4,8 @@
 {% block content %}
 {% for message in get_flashed_messages(category_filter=["message"]) %}<p class="notice" role="alert">{{ message }}</p>{% endfor %}
 <h1 class="brand"><img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="72" height="72">¡Prímer!</h1>
-<p>{% if g.user %}Entra con otra cuenta. La de {{ g.user.name or g.user.username }} seguirá abierta.{% else %}Elige tus clases y Prímer las reserva en cuanto se abren.{% endif %}</p>
+{% set is_same = g.user and username == g.user.username %}
+<p>{% if is_same %}Escribe la contraseña que usas ahora en AimHarder.{% elif g.user %}Entra con otra cuenta. La de {{ g.user.name or g.user.username }} seguirá abierta.{% else %}Elige tus clases y Prímer las reserva en cuanto se abren.{% endif %}</p>
 <form method="post" class="fields">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <label>Correo de AimHarder
@@ -14,7 +15,7 @@
     <input name="password" type="password" autocomplete="current-password" required>
   </label>
   <button>Entrar</button>
-  {% if g.user %}<a class="button secondary" href="{{ url_for('site.schedule') }}">Volver sin cambiar de cuenta</a>{% endif %}
+  {% if g.user %}<a class="button secondary" href="{{ url_for('site.schedule') }}">{{ "Volver al horario" if is_same else "Volver sin cambiar de cuenta" }}</a>{% endif %}
 </form>
 {# AimHarder has no address that opens its form to recover the password, so the hint tells which button to press. #}
 <p class="forgotten">

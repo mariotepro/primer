@@ -72,7 +72,7 @@ def sign_in(page, username, password=PASSWORD):
     page.get_by_label("Correo de AimHarder").fill(username)
     page.get_by_label("Contraseña de AimHarder").fill(password)
     page.get_by_role("button", name="Entrar").click()
-    page.wait_for_url("**/")
+    page.wait_for_url(lambda address: "/entrar" not in address)
 
 
 def test_turning_them_on_and_off(world, open_page, device):

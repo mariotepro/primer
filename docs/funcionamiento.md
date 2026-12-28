@@ -332,6 +332,7 @@ Una página caducada o de otra sesión se rechaza antes de saber de quién es, a
 | Usuario | Enterarse de un fallo | Al entrar ve una ventana con las clases sin plaza y el motivo, hasta que pulsa «Entendido» | Si la reserva se ha cancelado en AimHarder, se le dice que no se sabe si ha sido él o el box |
 | Usuario | Recibir avisos en el móvil | Los activa en su perfil y llega uno de prueba | Si el móvil no puede o no deja, se le dice qué hacer |
 | Usuario | Usar varias cuentas en el mismo móvil | Cambia de una a otra desde su perfil | Una página abierta con la cuenta anterior no actúa sobre la nueva |
+| Usuario | Dar a Prímer su contraseña nueva de AimHarder | La escribe en su perfil y se guarda si AimHarder la acepta | Si no la acepta, sigue la anterior y se le pide otra vez |
 | Usuario | Cerrar la sesión de un dispositivo perdido | Desde su perfil, cierra todas menos la que usa | |
 | Usuario | Cambiar su nombre o borrar su cuenta | Se guarda, o se borran sus datos. Sus plazas de AimHarder no se cancelan | |
 | Administrador | Reservar antes que nadie | Su petición va siempre primero | Tras 5 errores seguidos, o mientras se rechaza su contraseña, pasan los demás |

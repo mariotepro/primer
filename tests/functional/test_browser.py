@@ -312,3 +312,31 @@ def test_the_profile_opens_one_thing_at_a_time(page):
     page.get_by_role("button", name="Guardar nombre").click()
     expect(page.locator(".person")).to_contain_text("Ana López")
     expect(page.locator(".toast")).to_contain_text("Hemos guardado tu nombre.")
+
+
+def test_the_new_password_of_aimharder_is_saved_from_the_profile(world, page):
+    # Data
+    world.box.passwords[ANA] = "nueva"
+    page.goto("/perfil")
+    hint = page.get_by_text("Si la cambias en AimHarder, ven aquí y escribe la nueva")
+
+    # Invoke method
+    hint.click()
+    page.get_by_label("La contraseña que usas ahora en AimHarder").fill("mala")
+    page.get_by_role("button", name="Guardar contraseña").click()
+    expect(page.get_by_text("Escribe la contraseña que usas ahora en AimHarder.")).to_be_visible()
+    expect(page.get_by_text("Entra con otra cuenta")).to_be_hidden()
+    expect(page.get_by_label("Correo de AimHarder")).to_have_value(ANA)
+    page.get_by_role("link", name="Volver al horario").click()
+    page.goto("/perfil")
+    hint.click()
+    page.get_by_label("La contraseña que usas ahora en AimHarder").fill("nueva")
+    page.get_by_role("button", name="Guardar contraseña").click()
+
+    # Asserts
+    expect(page.locator(".toast")).to_contain_text("AimHarder ha aceptado tu contraseña y la hemos guardado.")
+    assert page.url.endswith("/perfil")
+    page.goto(THURSDAY)
+    ask(page)
+    world.go_to(OPENS)
+    expect(wod(page)).to_contain_text("Reservada")

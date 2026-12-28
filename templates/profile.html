@@ -31,8 +31,22 @@
     </form>
   </details>
   <details name="profile">
-    <summary><h2>He cambiado mi contraseña</h2></summary>
-    <p>Si cambias la contraseña en AimHarder, cierra la sesión aquí y entra con la nueva. Si no, Prímer no podrá reservar por ti.</p>
+    <summary>
+      <div>
+        <h2>Contraseña de AimHarder</h2>
+        <small>Si la cambias en AimHarder, ven aquí y escribe la nueva</small>
+      </div>
+    </summary>
+    <p>Prímer entra en AimHarder con tu contraseña. Si la cambias allí y no nos das la nueva, no podremos reservar por ti.</p>
+    <form method="post" action="{{ url_for('site.submit_sign_in') }}" class="fields">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="username" value="{{ g.user.username }}">
+      <label>La contraseña que usas ahora en AimHarder
+        <input name="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button>Guardar contraseña</button>
+    </form>
+    <p class="muted">Si es nueva, tendrás que volver a entrar en tus otros dispositivos.</p>
   </details>
   <details name="profile">
     <summary><h2>Cerrar sesión en otros dispositivos</h2></summary>
