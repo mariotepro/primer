@@ -179,7 +179,8 @@ def test_each_page_of_the_bar_remembers_its_day_and_place(world, page):
     wait_until(lambda: page.evaluate("scrollY") == 0, "it goes to the top")
     assert is_marked == "page"
     # Any other way of opening it starts at the top.
-    page.goto("/clases-fijas")
+    page.evaluate("scrollTo(0, 60)")
+    page.goto(page.url)
     assert page.evaluate("scrollY") == 0
 
 

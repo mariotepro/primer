@@ -64,7 +64,7 @@
   {% if g.user %}
   <div id="toasts">
     {% set messages = get_flashed_messages(category_filter=["message"]) %}
-    {% if messages %}{{ toast(messages, get_flashed_messages(category_filter=["undo"]) | last) }}{% endif %}
+    {% if messages %}{{ toast(messages, get_flashed_messages(category_filter=["undo"]) | map("from_json") | list | last) }}{% endif %}
   </div>
   <template id="toast">{{ toast() }}</template>
   <nav class="tabs" aria-label="Páginas">

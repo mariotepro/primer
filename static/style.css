@@ -128,7 +128,7 @@ a.secondary { justify-content: center; border-color: var(--border); color: var(-
 .list .few { color: var(--warning); }
 .hour { display: block; font-size: 1.25rem; font-weight: 700; font-variant-numeric: tabular-nums; }
 .empty { padding: .75rem 1rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--surface); }
-.next li { flex-wrap: wrap; padding: 1rem; }
+.next .list li { flex-wrap: wrap; padding: 1rem; }
 .next .hour { font-size: 2rem; line-height: 1.2; }
 .next strong { font-size: 1.25rem; }
 

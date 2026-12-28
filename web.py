@@ -1,6 +1,7 @@
 """Website to choose the classes that will be booked when they open."""
 
 import hashlib
+import json
 import logging
 import os
 import sqlite3
@@ -141,6 +142,7 @@ CLASS_TYPES = "class_types"
 SCHEDULE = "site.schedule"
 MY_CLASSES = "site.my_classes"
 FIXED_CLASSES = "site.fixed_classes"
+FIX_CLASS = "site.fix_class"
 SIGN_IN = "site.sign_in"
 PROFILE = "site.profile"
 SIGN_IN_PAGE = "sign_in.html"
@@ -152,7 +154,7 @@ NOTED = {
     "site.cancel_place",
     "site.confirm_remove",
     "site.remove_request",
-    "site.fix_class",
+    FIX_CLASS,
     "site.unfix_class",
 }
 MAX_NOTED = 200
@@ -208,6 +210,8 @@ STACK_TRACE = "Stack trace"
 site = Blueprint("site", __name__)
 # It is nested in the site, so the checks of require_user also apply to it.
 panel = Blueprint("panel", __name__, url_prefix="/admin")
+
+site.add_app_template_filter(json.loads, "from_json")
 
 
 class Busy(Exception):
@@ -418,7 +422,7 @@ def tell(message: str, address: str = "", **fields: object) -> None:
         return
     flash(message)
     if address:
-        flash({"address": address, "fields": fields}, UNDO)
+        flash(json.dumps({"address": address, "fields": fields}), UNDO)
 
 
 def record_visit(user: dict) -> None:
@@ -788,7 +792,7 @@ def fix_class() -> Response:
 def unfix_class() -> Response:
     """Stop wanting a class every week."""
     slot = form_slot()
-    stop_fixing(slot, url_for("site.fix_class"))
+    stop_fixing(slot, url_for(FIX_CLASS))
     return redirect(url_for(FIXED_CLASSES, dia=slot.weekday))
 
 
@@ -916,7 +920,7 @@ def remove_request(request_id: int) -> Response:
     """Drop a request that has no place in AimHarder or, if it is of a fixed class, those of every week."""
     item = next((r for r in classes_of(g.user["id"], box_now()) if r["id"] == request_id), None)
     if item and "every_week" in request.form:
-        address = url_for("site.fix_class", dia=request.values.get("dia"))
+        address = url_for(FIX_CLASS, dia=request.values.get("dia"))
         stop_fixing(Slot.of(item["class_name"], item["starts_at"]), address, every_week=1)
         return go_back()
     if item and item["status"] in ALREADY_BOOKED:
