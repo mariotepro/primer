@@ -14,8 +14,8 @@
 
 {% block content %}
 <nav class="parts" aria-label="Qué quieres ver">
-  {% for name, title in (("reservas", "Reservas"), ("horario", "Horario"), ("accesos", "Accesos")) %}
-  <a href="{{ url_for('site.panel.log', ver=name) }}" {% if name == part %}aria-current="true"{% endif %}>{{ title }}</a>
+  {% for choice, title in (("reservas", "Reservas"), ("horario", "Horario"), ("accesos", "Accesos")) %}
+  <a href="{{ url_for('site.panel.log', ver=choice) }}" {% if choice == part %}aria-current="true"{% endif %}>{{ title }}</a>
   {% endfor %}
 </nav>
 
